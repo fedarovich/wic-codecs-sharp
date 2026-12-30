@@ -127,6 +127,43 @@ internal sealed unsafe class NativeFramePixels : FramePixels
         }
     }
 
+    /// <summary>
+    /// Makes every pixel fully opaque. An encoder of a format without transparency does this to the frames it receives
+    /// with an alpha channel, as the inbox encoders of such formats ignore the channel.
+    /// </summary>
+    public void MakeOpaque()
+    {
+        var count = (nuint)Width * (nuint)Height;
+        switch (Format)
+        {
+            case PixelFormat.Bgra32 or PixelFormat.Rgba32:
+                for (var alpha = Data + 3; count > 0; count--, alpha += 4)
+                {
+                    *alpha = 0xFF;
+                }
+
+                break;
+
+            case PixelFormat.Rgba64 or PixelFormat.RgbaHalf:
+                // 0x3C00 is 1.0 as a half-precision float
+                var opaque = Format == PixelFormat.Rgba64 ? (ushort)0xFFFF : (ushort)0x3C00;
+                for (var alpha = (ushort*)Data + 3; count > 0; count--, alpha += 4)
+                {
+                    *alpha = opaque;
+                }
+
+                break;
+
+            case PixelFormat.RgbaFloat:
+                for (var alpha = (float*)Data + 3; count > 0; count--, alpha += 4)
+                {
+                    *alpha = 1f;
+                }
+
+                break;
+        }
+    }
+
     /// <inheritdoc />
     public override void Dispose()
     {

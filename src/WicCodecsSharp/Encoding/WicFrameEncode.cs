@@ -288,6 +288,12 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
             var pixels = _pixels;
             _pixels = null;
             _state = State.Committed;
+            if (!_encoder.Format.EncodePixels.HasFlag(PixelCapabilities.Alpha))
+            {
+                // The format has no transparency: the alpha channel of the pixel format is padding
+                pixels.MakeOpaque();
+            }
+
             ApplyMetadata(pixels.Image.Metadata);
             _encoder.CommitFrame(this, new EncodedFrame(pixels, _options));
         }

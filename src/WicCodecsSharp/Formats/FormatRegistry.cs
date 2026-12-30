@@ -186,7 +186,7 @@ internal static class FormatRegistry
             DecodeModel = DecodeModel.Collection, CollectionKind = ImageCollectionKind.Representations, EncodeModel = EncodeModel.Collection,
             DecodePixels = Depth8 | Alpha, EncodePixels = Depth8 | Alpha,
             SupportsMultiframe = true, SupportsLossless = true,
-            Patterns = [SignaturePattern.Bytes(0, 0x00, 0x00, 0x02, 0x00)],
+            Patterns = CreateCursorPatterns(),
             EncoderFactory = EncoderFactories.Cur,
         },
         new()
@@ -209,7 +209,7 @@ internal static class FormatRegistry
         {
             Key = "JpegXl", Format = ImageFormat.JpegXl, DisplayName = "JPEG XL", ContainerFormat = WicGuids.ContainerFormatJpegXL,
             DecodeModel = DecodeModel.Sequential, EncodeModel = EncodeModel.AnimationStreamed,
-            DecodePixels = Color16 | Float, EncodePixels = Color16 | Float,
+            DecodePixels = Color16 | Float, EncodePixels = Color16,
             SupportsAnimation = true, SupportsMultiframe = true, SupportsLossless = true,
             Patterns =
             [
@@ -243,7 +243,7 @@ internal static class FormatRegistry
         new()
         {
             Key = "OpenExr", Format = ImageFormat.OpenExr, DisplayName = "OpenEXR", ContainerFormat = Container(ImageFormat.OpenExr),
-            DecodeModel = DecodeModel.Sequential, EncodeModel = EncodeModel.Single, DecodePixels = Float | Gray, EncodePixels = Float | Gray,
+            DecodeModel = DecodeModel.Sequential, EncodeModel = EncodeModel.Single, DecodePixels = Float | Gray | Alpha, EncodePixels = Float | Gray | Alpha,
             SupportsLossless = true,
             Patterns = [SignaturePattern.Bytes(0, 0x76, 0x2F, 0x31, 0x01)],
             EncoderFactory = EncoderFactories.OpenExr,
@@ -348,6 +348,21 @@ internal static class FormatRegistry
         }
 
         return [.. patterns];
+    }
+
+    // A cursor file starts with (0, 0, 2, 0), and so does an uncompressed true-color TGA file. The next two bytes are the
+    // number of images, which is never zero, where the TGA file has zeros: one pattern per bit of the low byte of the
+    // count tells the two apart.
+    private static SignaturePattern[] CreateCursorPatterns()
+    {
+        var patterns = new SignaturePattern[8];
+        for (var bit = 0; bit < patterns.Length; bit++)
+        {
+            var flag = (byte)(1 << bit);
+            patterns[bit] = new SignaturePattern(0, [0x00, 0x00, 0x02, 0x00, flag, 0x00], [0xFF, 0xFF, 0xFF, 0xFF, flag, 0xFF]);
+        }
+
+        return patterns;
     }
 
     // TGA has no signature. Version 2 files end with a footer; version 1 files are matched by the plausible combinations

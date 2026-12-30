@@ -202,6 +202,11 @@ internal static class PixelFormatMap
     /// <returns>The pixel format to use.</returns>
     public static PixelFormat ChooseClosest(in Guid requested, ReadOnlySpan<PixelFormat> supported)
     {
+        if (TryFromWic(requested, out var exact) && supported.Contains(exact))
+        {
+            return exact;
+        }
+
         if (!TryDescribe(requested, out var depth, out var alpha, out var gray, out var cmyk))
         {
             return supported[0];
