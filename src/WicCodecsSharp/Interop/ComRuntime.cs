@@ -212,19 +212,6 @@ internal static unsafe partial class ComRuntime
         }
     }
 
-    /// <summary>Returns the COM pointer of an interface of a wrapper; the caller must release it.</summary>
-    /// <param name="wrapper">A wrapper created by <see cref="Wrap"/> or <see cref="Attach"/>.</param>
-    /// <param name="iid">The interface.</param>
-    /// <returns>An owned interface pointer.</returns>
-    public static nint GetPointer(object wrapper, in Guid iid)
-    {
-        var unknown = s_wrappers.GetOrCreateComInterfaceForObject(wrapper, CreateComInterfaceFlags.None);
-        var hresult = Marshal.QueryInterface(unknown, in iid, out var result);
-        Marshal.Release(unknown);
-        WicException.ThrowIfFailed(hresult);
-        return result;
-    }
-
     /// <summary>Creates the WIC component factory.</summary>
     /// <returns>A factory to release with <see cref="Release"/>.</returns>
     public static IWICComponentFactory CreateFactory()
