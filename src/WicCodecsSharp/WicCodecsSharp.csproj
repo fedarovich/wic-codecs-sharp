@@ -17,7 +17,7 @@
     <IsAotCompatible>true</IsAotCompatible>
     <InvariantGlobalization>true</InvariantGlobalization>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
-    <EventSourceSupport>true</EventSourceSupport>
+    <EventSourceSupport>false</EventSourceSupport>
     <OptimizationPreference>Speed</OptimizationPreference>
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <DebuggerSupport>false</DebuggerSupport>
