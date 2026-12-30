@@ -1,0 +1,30 @@
+<Project>
+
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <Product>WIC Codecs Sharp</Product>
+    <Company>wic-codecs-sharp contributors</Company>
+    <Copyright>Copyright (c) wic-codecs-sharp contributors</Copyright>
+  </PropertyGroup>
+
+  <!--
+    HEIC opt-out.
+
+    Define the NO_HEIC_SUPPORT preprocessor symbol (DefineConstants) or pass -p:NoHeicSupport=true to build without HEIC:
+    the HEIC codec classes are not compiled, and the HEVC decoder of Meziantou.Framework.Imaging is disabled through its
+    feature switch so that trimming / native AOT removes it from the binary.
+  -->
+  <PropertyGroup Condition="'$(NoHeicSupport)' == 'true'">
+    <DefineConstants>$(DefineConstants);NO_HEIC_SUPPORT</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="$(DefineConstants.Contains('NO_HEIC_SUPPORT'))">
+    <NoHeicSupport>true</NoHeicSupport>
+    <MeziantouFrameworkImagingDecoders>Png;Gif;Jpeg;WebP;Qoi;Bmp;Tga;Pnm;Tiff;Ico;Cur;Ani;Avif;JpegXl;Jpeg2000;OpenExr;Radiance;Psd;Dng;Dds;Dpx;Cineon;Ktx2</MeziantouFrameworkImagingDecoders>
+  </PropertyGroup>
+
+</Project>
