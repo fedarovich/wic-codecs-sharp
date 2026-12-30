@@ -1,0 +1,151 @@
+using Microsoft.Win32;
+using WicCodecsSharp.Formats;
+using WicCodecsSharp.Interop;
+using WicCodecsSharp.Registration;
+using WicCodecsSharp.Tests.Infrastructure;
+
+namespace WicCodecsSharp.Tests;
+
+/// <summary>
+/// The registry content that makes WIC find the codecs. The tests write it under a scratch key of the current user,
+/// never under <c>Software\Classes</c>.
+/// </summary>
+public class RegistrationTests
+{
+    private const string ModulePath = @"C:\Codecs\WicCodecsSharp.dll";
+
+    [Test]
+    public async Task Default_selection_leaves_the_formats_of_windows_alone()
+    {
+        var selected = Registrar.SelectFormats(null).Select(f => f.Key).ToHashSet();
+
+        foreach (var key in (string[])["Png", "Jpeg", "Gif", "Bmp", "Tiff", "Ico", "Cur", "Dds"])
+        {
+            await Assert.That(selected.Contains(key)).IsFalse().Because(key);
+        }
+
+        foreach (var key in (string[])["Qoi", "Tga", "Avif", "JpegXl", "Jpeg2000", "OpenExr", "Psd", "WebP"])
+        {
+            await Assert.That(selected.Contains(key)).IsTrue().Because(key);
+        }
+    }
+
+    [Test]
+    public async Task Selection_takes_a_list_of_formats_or_all()
+    {
+        var list = Registrar.SelectFormats("png; QOI ,tga").Select(f => f.Key).ToArray();
+        var all = Registrar.SelectFormats(" ALL ");
+        var unknown = Com.HResultOf(() => Registrar.SelectFormats("Png;Nope"));
+
+        await Assert.That(list.SequenceEqual((string[])["Png", "Qoi", "Tga"])).IsTrue();
+        await Assert.That(all.Count).IsEqualTo(FormatRegistry.All.Count);
+        await Assert.That(unknown).IsEqualTo(HResults.E_INVALIDARG);
+    }
+
+    [Test]
+    public async Task Register_writes_what_wic_reads_and_unregister_removes_it()
+    {
+        var qoi = Samples.Format("Qoi");
+        var png = Samples.Format("Png");
+        var path = $@"Software\WicCodecsSharp.Tests\{Guid.NewGuid():N}";
+        using var classes = Registry.CurrentUser.CreateSubKey(path, writable: true);
+        try
+        {
+            Registrar.Register(classes, ModulePath, [qoi, png], shellIntegration: true);
+
+            var decoder = $@"CLSID\{RegistrationModel.Braces(qoi.DecoderClsid)}";
+            var encoder = $@"CLSID\{RegistrationModel.Braces(qoi.EncoderClsid)}";
+            var decoderInstance = $@"CLSID\{{7ED96837-96F0-4812-B211-F13C24117ED3}}\Instance\{RegistrationModel.Braces(qoi.DecoderClsid)}";
+            var encoderInstance = $@"CLSID\{{AC757296-3522-4E11-9862-C17BE5A1767E}}\Instance\{RegistrationModel.Braces(qoi.EncoderClsid)}";
+
+            await Assert.That(Read(classes, $@"{decoder}\InprocServer32", null)).IsEqualTo(ModulePath);
+            await Assert.That(Read(classes, $@"{decoder}\InprocServer32", "ThreadingModel")).IsEqualTo("Both");
+            await Assert.That(Read(classes, decoder, "ContainerFormat")).IsEqualTo(RegistrationModel.Braces(qoi.ContainerFormat));
+            await Assert.That(Read(classes, decoder, "VendorGUID")).IsEqualTo("{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}");
+            await Assert.That(Read(classes, decoder, "FileExtensions")).IsEqualTo(".qoi");
+            await Assert.That(Read(classes, decoder, "MimeTypes")).IsNotNull();
+            await Assert.That(Read(classes, $@"{decoder}\Patterns\0", "Position")).IsEqualTo(0);
+            await Assert.That(Read(classes, $@"{decoder}\Patterns\0", "Length")).IsEqualTo(4);
+            await Assert.That(((byte[])Read(classes, $@"{decoder}\Patterns\0", "Pattern")!).SequenceEqual("qoif"u8.ToArray())).IsTrue();
+            await Assert.That(((byte[])Read(classes, $@"{decoder}\Patterns\0", "Mask")!).SequenceEqual((byte[])[255, 255, 255, 255])).IsTrue();
+            await Assert.That(Exists(classes, $@"{decoder}\Formats\{RegistrationModel.Braces(WicGuids.PixelFormat32bppBGRA)}")).IsTrue();
+            await Assert.That(Exists(classes, $@"{encoder}\Formats\{RegistrationModel.Braces(WicGuids.PixelFormat32bppBGRA)}")).IsTrue();
+            await Assert.That(Read(classes, decoderInstance, "CLSID")).IsEqualTo(RegistrationModel.Braces(qoi.DecoderClsid));
+            await Assert.That(Read(classes, encoderInstance, "CLSID")).IsEqualTo(RegistrationModel.Braces(qoi.EncoderClsid));
+
+            // Thumbnails are only claimed for formats Windows does not handle itself
+            await Assert.That(Read(classes, $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}", null)).IsEqualTo(RegistrationModel.PhotoThumbnailProvider);
+            await Assert.That(Exists(classes, ".png")).IsFalse();
+            await Assert.That(Exists(classes, $@"CLSID\{RegistrationModel.Braces(png.DecoderClsid)}")).IsTrue();
+
+            Registrar.Unregister(classes, FormatRegistry.All);
+
+            await Assert.That(Exists(classes, decoder)).IsFalse();
+            await Assert.That(Exists(classes, encoder)).IsFalse();
+            await Assert.That(Exists(classes, decoderInstance)).IsFalse();
+            await Assert.That(Exists(classes, encoderInstance)).IsFalse();
+            await Assert.That(Exists(classes, $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}")).IsFalse();
+            await Assert.That(Exists(classes, $@"CLSID\{RegistrationModel.Braces(png.DecoderClsid)}")).IsFalse();
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Test]
+    public async Task Unregister_keeps_a_thumbnail_handler_of_another_application()
+    {
+        var qoi = Samples.Format("Qoi");
+        var path = $@"Software\WicCodecsSharp.Tests\{Guid.NewGuid():N}";
+        var handler = $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}";
+        using var classes = Registry.CurrentUser.CreateSubKey(path, writable: true);
+        try
+        {
+            Registrar.Register(classes, ModulePath, [qoi], shellIntegration: true);
+            using (var key = classes.CreateSubKey(handler, writable: true))
+            {
+                key.SetValue(null, "{11111111-2222-3333-4444-555555555555}");
+            }
+
+            Registrar.Unregister(classes, [qoi]);
+
+            await Assert.That(Read(classes, handler, null)).IsEqualTo("{11111111-2222-3333-4444-555555555555}");
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Test]
+    [MethodDataSource(typeof(Samples), nameof(Samples.FormatKeys))]
+    public async Task Registered_patterns_are_the_patterns_of_the_format(string key)
+    {
+        var format = Samples.Format(key);
+
+        var entries = RegistrationModel.GetDecoderEntries(format, ModulePath);
+        var patterns = entries.Count(e => e.Name == "Pattern");
+        var masks = entries.Where(e => e.Name == "Mask").ToList();
+        var lengths = entries.Where(e => e.Name == "Length").ToList();
+
+        await Assert.That(patterns).IsEqualTo(format.Patterns.Length);
+        for (var i = 0; i < format.Patterns.Length; i++)
+        {
+            await Assert.That(((byte[])masks[i].Value!).Length).IsEqualTo(format.Patterns[i].Pattern.Length);
+            await Assert.That((int)lengths[i].Value!).IsEqualTo(format.Patterns[i].Pattern.Length);
+        }
+    }
+
+    private static object? Read(RegistryKey classes, string key, string? name)
+    {
+        using var opened = classes.OpenSubKey(key);
+        return opened?.GetValue(name);
+    }
+
+    private static bool Exists(RegistryKey classes, string key)
+    {
+        using var opened = classes.OpenSubKey(key);
+        return opened is not null;
+    }
+}
