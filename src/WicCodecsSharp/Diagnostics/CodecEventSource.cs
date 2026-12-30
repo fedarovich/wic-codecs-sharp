@@ -1,31 +1,64 @@
-using System.Diagnostics.Tracing;
+using System.Runtime.InteropServices;
 
 namespace WicCodecsSharp.Diagnostics;
 
 /// <summary>
-/// The diagnostic log of the codecs: an ETW provider named <c>WicCodecsSharp</c>. Nothing is formatted or written while
-/// no session listens, so the log costs a branch per event in the host process.
+/// The diagnostic log of the codecs: an Event Tracing for Windows (ETW) provider that writes one line of text per event.
+/// Nothing is formatted or written while no trace session listens, so the log costs a branch per event in the host
+/// process.
 /// </summary>
 /// <remarks>
-/// Capture it with any ETW tool, for example
-/// <c>logman start wic -p "*WicCodecsSharp" -o wic.etl -ets</c> … <c>logman stop wic -ets</c>, or with
-/// <c>dotnet-trace</c> / PerfView and the provider name <c>*WicCodecsSharp</c>.
+/// <para>
+/// The provider is registered with the ETW functions of Windows directly. <c>System.Diagnostics.Tracing.EventSource</c>
+/// is not supported in a native AOT library, and the codecs are one.
+/// </para>
+/// <para>
+/// Capture the log with any ETW tool, for example
+/// <c>logman start wic -p "{5749FF00-7C1E-4B5A-9D3F-5743A9C0D5E1}" -o wic.etl -ets</c>, then
+/// <c>logman stop wic -ets</c> and <c>tracerpt wic.etl</c>.
+/// </para>
 /// </remarks>
-[EventSource(Name = "WicCodecsSharp")]
-internal sealed class CodecEventSource : EventSource
+internal sealed unsafe partial class CodecEventSource
 {
+    private const byte LevelWarning = 3;
+    private const byte LevelInformational = 4;
+    private const byte LevelVerbose = 5;
+
+    private readonly ulong _handle;
+
+    private CodecEventSource()
+    {
+        try
+        {
+            var provider = ProviderId;
+            ulong handle;
+            _handle = EventRegister(&provider, null, null, &handle) == 0 ? handle : 0;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // No tracing on this system: the codecs work without their log
+            _handle = 0;
+        }
+    }
+
+    /// <summary>Gets the identifier of the ETW provider.</summary>
+    public static Guid ProviderId { get; } = new(0x5749FF00, 0x7C1E, 0x4B5A, 0x9D, 0x3F, 0x57, 0x43, 0xA9, 0xC0, 0xD5, 0xE1);
+
     /// <summary>Gets the provider.</summary>
     public static CodecEventSource Log { get; } = new();
+
+    /// <summary>Gets a value indicating whether a trace session collects the informational events.</summary>
+    /// <returns><see langword="true"/> when events are collected.</returns>
+    public bool IsEnabled() => IsEnabled(LevelInformational);
 
     /// <summary>A codec object was created by the class factory.</summary>
     /// <param name="format">The image format.</param>
     /// <param name="kind">"Decoder" or "Encoder".</param>
-    [Event(1, Level = EventLevel.Verbose, Message = "{0} {1} created")]
     public void CodecCreated(string format, string kind)
     {
-        if (IsEnabled(EventLevel.Verbose, EventKeywords.All))
+        if (IsEnabled(LevelVerbose))
         {
-            WriteEvent(1, format, kind);
+            Write(LevelVerbose, $"{format} {kind} created");
         }
     }
 
@@ -33,12 +66,11 @@ internal sealed class CodecEventSource : EventSource
     /// <param name="format">The image format.</param>
     /// <param name="width">The width of the first frame, in pixels.</param>
     /// <param name="height">The height of the first frame, in pixels.</param>
-    [Event(2, Level = EventLevel.Informational, Message = "{0} decoder initialized: {1}x{2}")]
     public void DecoderInitialized(string format, int width, int height)
     {
-        if (IsEnabled(EventLevel.Informational, EventKeywords.All))
+        if (IsEnabled(LevelInformational))
         {
-            WriteEvent(2, format, width, height);
+            Write(LevelInformational, $"{format} decoder initialized: {width}x{height}");
         }
     }
 
@@ -46,25 +78,23 @@ internal sealed class CodecEventSource : EventSource
     /// <param name="format">The image format.</param>
     /// <param name="frame">The index of the frame.</param>
     /// <param name="milliseconds">The time the decode took.</param>
-    [Event(3, Level = EventLevel.Informational, Message = "{0} frame {1} decoded in {2} ms")]
     public void FrameDecoded(string format, int frame, int milliseconds)
     {
-        if (IsEnabled(EventLevel.Informational, EventKeywords.All))
+        if (IsEnabled(LevelInformational))
         {
-            WriteEvent(3, format, frame, milliseconds);
+            Write(LevelInformational, $"{format} frame {frame} decoded in {milliseconds} ms");
         }
     }
 
     /// <summary>An encoder wrote its image.</summary>
     /// <param name="format">The image format.</param>
     /// <param name="frames">The number of frames written.</param>
-    /// <param name="milliseconds">The time the final encode took.</param>
-    [Event(4, Level = EventLevel.Informational, Message = "{0} encoder committed {1} frame(s) in {2} ms")]
+    /// <param name="milliseconds">The time from the initialization of the encoder to the end of the file.</param>
     public void EncoderCommitted(string format, int frames, int milliseconds)
     {
-        if (IsEnabled(EventLevel.Informational, EventKeywords.All))
+        if (IsEnabled(LevelInformational))
         {
-            WriteEvent(4, format, frames, milliseconds);
+            Write(LevelInformational, $"{format} encoder committed {frames} frame(s) in {milliseconds} ms");
         }
     }
 
@@ -72,25 +102,42 @@ internal sealed class CodecEventSource : EventSource
     /// <param name="hresult">The HRESULT.</param>
     /// <param name="exceptionType">The type of the exception.</param>
     /// <param name="message">The message of the exception.</param>
-    [Event(5, Level = EventLevel.Warning, Message = "0x{0:X8} {1}: {2}")]
     public void Failure(int hresult, string exceptionType, string message)
     {
-        if (IsEnabled(EventLevel.Warning, EventKeywords.All))
+        if (IsEnabled(LevelWarning))
         {
-            WriteEvent(5, hresult, exceptionType, message);
+            Write(LevelWarning, $"0x{hresult:X8} {exceptionType}: {message}");
         }
     }
 
     /// <summary>Codecs were registered or unregistered by DllRegisterServer / DllUnregisterServer.</summary>
     /// <param name="action">"Register" or "Unregister".</param>
-    /// <param name="scope">"Machine" or "User".</param>
+    /// <param name="scope">"Machine", "User" or "All".</param>
     /// <param name="formats">The number of formats.</param>
-    [Event(6, Level = EventLevel.Informational, Message = "{0} ({1}): {2} format(s)")]
     public void Registration(string action, string scope, int formats)
     {
-        if (IsEnabled(EventLevel.Informational, EventKeywords.All))
+        if (IsEnabled(LevelInformational))
         {
-            WriteEvent(6, action, scope, formats);
+            Write(LevelInformational, $"{action} ({scope}): {formats} format(s)");
         }
     }
+
+    private bool IsEnabled(byte level) => _handle != 0 && EventProviderEnabled(_handle, level, 0) != 0;
+
+    private void Write(byte level, string message)
+    {
+        fixed (char* text = message)
+        {
+            _ = EventWriteString(_handle, level, 0, text);
+        }
+    }
+
+    [LibraryImport("advapi32.dll")]
+    private static partial uint EventRegister(Guid* providerId, void* enableCallback, void* callbackContext, ulong* registrationHandle);
+
+    [LibraryImport("advapi32.dll")]
+    private static partial byte EventProviderEnabled(ulong registrationHandle, byte level, ulong keyword);
+
+    [LibraryImport("advapi32.dll")]
+    private static partial uint EventWriteString(ulong registrationHandle, byte level, ulong keyword, char* text);
 }
