@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <RootNamespace>WicCodecsSharp</RootNamespace>
+    <AssemblyName>WicCodecsSharp</AssemblyName>
+    <Description>Windows Imaging Component (WIC) codecs built on Meziantou.Framework.Imaging.</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!-- Native AOT: `dotnet publish -c Release -r win-x64|win-x86|win-arm64` produces WicCodecsSharp.dll, an in-process COM server. -->
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>true</EventSourceSupport>
+    <OptimizationPreference>Speed</OptimizationPreference>
+    <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+    <DebuggerSupport>false</DebuggerSupport>
+    <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
+    <!-- Concurrent (background) GC adds a thread per host process; a codec is better served by the lean workstation GC. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Meziantou.Framework.Imaging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="WicCodecsSharp.Tests" />
+    <InternalsVisibleTo Include="WicCodecsSharp.Benchmarks" />
+    <InternalsVisibleTo Include="WicCodecsSharp.RegGen" />
+  </ItemGroup>
+
+</Project>
