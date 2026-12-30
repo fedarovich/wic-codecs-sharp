@@ -78,6 +78,9 @@ internal sealed class FormatDescriptor
     /// <summary>Gets a value indicating whether the format stores animations.</summary>
     public bool SupportsAnimation { get; init; }
 
+    /// <summary>Gets a value indicating whether an animation of the format stores how many times it plays.</summary>
+    public bool SupportsLoopCount => SupportsAnimation && Format != ImageFormat.Ani;
+
     /// <summary>Gets a value indicating whether the images of the format are cursors, which have a hotspot.</summary>
     public bool SupportsHotspot => Format is ImageFormat.Cur or ImageFormat.Ani;
 
@@ -119,7 +122,7 @@ internal sealed class FormatDescriptor
                 EncoderFactory(collector);
                 if (SupportsAnimation)
                 {
-                    AnimationOptions.Read(collector);
+                    AnimationOptions.Read(collector, SupportsLoopCount);
                 }
 
                 if (SupportsHotspot)
@@ -145,10 +148,11 @@ internal readonly record struct AnimationOptions(uint DurationMilliseconds, uint
 {
     /// <summary>Reads the animation options of a frame.</summary>
     /// <param name="o">The options of the frame.</param>
+    /// <param name="loopCount">Whether the format stores the number of plays; an animated cursor always loops.</param>
     /// <returns>The animation options.</returns>
-    public static AnimationOptions Read(OptionSource o) => new(
+    public static AnimationOptions Read(OptionSource o, bool loopCount) => new(
         o.UInt32("FrameDuration", 100, "Time the frame is shown in an animation, in milliseconds."),
-        o.UInt32("TotalPlays", 0, "Number of times an animation plays, read from the first frame; 0 = forever."));
+        loopCount ? o.UInt32("TotalPlays", 0, "Number of times an animation plays, read from the first frame; 0 = forever.") : 0);
 }
 
 /// <summary>The options of the frames of a cursor.</summary>

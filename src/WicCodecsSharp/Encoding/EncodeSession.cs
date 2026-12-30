@@ -247,7 +247,7 @@ internal sealed class EncodeSession : IDisposable
 
     private FrameWriter CreateWriter(EncodedFrame first, int? expectedFrameCount)
     {
-        var animation = AnimationOptions.Read(first.Options);
+        var animation = AnimationOptions.Read(first.Options, _format.SupportsLoopCount);
         _writerFormat = first.Pixels.Format;
         _writerSize = first.Image.Size;
         return FrameWriter.Create(_writerFormat, _stream, new ImageWriterOptions(_writerSize)
@@ -273,7 +273,7 @@ internal sealed class EncodeSession : IDisposable
         var metadata = frame.Image.Frames[0].Metadata;
         if (_format.SupportsAnimation)
         {
-            metadata.Duration = FrameDuration.FromMilliseconds(AnimationOptions.Read(frame.Options).DurationMilliseconds);
+            metadata.Duration = FrameDuration.FromMilliseconds(AnimationOptions.Read(frame.Options, _format.SupportsLoopCount).DurationMilliseconds);
         }
 
         if (_format.SupportsHotspot)
