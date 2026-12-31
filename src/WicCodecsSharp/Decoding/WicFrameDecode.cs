@@ -105,12 +105,10 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
     {
         ArgumentNullException.ThrowIfNull(reader);
         *reader = 0;
-        if (!MetadataBlocks.HasBlocks(_description.Metadata))
-        {
-            throw new WicException(HResults.WINCODEC_ERR_UNSUPPORTEDOPERATION, "The frame has no metadata.");
-        }
 
-        // WIC builds the query reader on the metadata blocks of this frame
+        // WIC builds the query reader on the metadata blocks of this frame. A frame without metadata gives a reader
+        // that finds nothing, as the decoders of Windows do: the thumbnail provider of Explorer gives up on a JPEG
+        // file whose frame has no query reader
         var blockReader = CodecComWrappers.GetInterface(this, WicGuids.IID_IWICMetadataBlockReader);
         try
         {
