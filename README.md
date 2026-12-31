@@ -67,9 +67,11 @@ Notes:
   format closest to what the file stores; 8-bit images with alpha are `32bppBGRA`.
 - **Scaled decode**: these decoders implement `IWICBitmapSourceTransform` and decode straight to a smaller size, which
   is what makes thumbnails of very large files cheap.
+- **Thumbnails**: every frame gives a thumbnail (`IWICBitmapFrameDecode::GetThumbnail`) of at most 256 pixels, decoded
+  at a reduced size where the format allows.
 - Formats Windows has a codec for (PNG, JPEG, GIF, BMP, TIFF, ICO, CUR, DDS) are implemented too, but are not
-  registered unless you ask for them: two codecs for one format compete, and WIC picks one for you. See
-  [When Windows has a codec too](#when-windows-has-a-codec-too) before you select them.
+  registered unless you ask for them: once registered, the codec of this project replaces the one of Windows for that
+  format. See [When Windows has a codec too](#when-windows-has-a-codec-too).
 - The flavor **without HEIC** has no HEIC codec at all: the HEVC decoder is not in the binary.
 
 ## Install
@@ -717,21 +719,31 @@ The events are plain text; PerfView and Windows Performance Analyzer show them t
 
 ## When Windows has a codec too
 
-When two decoders recognize a file, WIC asks both what they can do with it and keeps one. What was observed on
-Windows 11 with every format of this project registered:
+When two decoders recognize a file, WIC asks each what it can do with that file (`QueryCapability`) and keeps the one
+that answers the most; only between equal answers does the vendor an application prefers, or the order of
+registration, decide. The decoders of this project declare everything they do: they decode every frame, enumerate
+metadata blocks and give a thumbnail of each frame. That is more than the decoders of Windows declare for PNG, JPEG,
+GIF, BMP, TIFF, ICO, DDS and WebP, so **a format you register is decoded by this project** in every application,
+including those that ask WIC to prefer Microsoft's decoders, as WPF applications do. Observed on Windows 11 24H2 with
+every format registered:
 
-- An application that asks WIC for a decoder without a preference gets the decoder of this project for PNG, JPEG,
-  GIF, BMP, TIFF, DDS and WebP, and the decoder of Windows for ICO, AVIF and HEIC.
-- An application that asks WIC to prefer Microsoft's decoders, as WPF applications do, keeps getting the decoders of
-  Windows for JPEG, GIF, TIFF and WebP.
-- **PNG: do not register the PNG codec on a machine with WPF applications.** With it registered, WIC fails to open PNG
-  files (`WINCODEC_ERR_WRONGSTATE`) for applications that prefer Microsoft's decoders. The cause lies in how WIC
-  chooses between the two PNG decoders and is not understood yet.
-- **HEIC**: where the HEIF Image Extension of Windows is installed, its decoder is chosen for `.heic` files. Without
-  the HEVC Video Extension it cannot decode them, and the decoder of this project is not tried instead. Applications
-  can still create the decoder by its class identifier.
-- WebP, AVIF, HEIC and JPEG XL are decoded by Windows 11 itself or by extensions from the Microsoft Store on many
-  machines. The installer selects them anyway; deselect them to keep the decoders of Windows.
+| File | Application without a preference | Application that prefers Microsoft (WPF) |
+| --- | --- | --- |
+| PNG, JPEG, GIF, BMP, TIFF, ICO, DDS, WebP, JPEG XL | this project | this project |
+| AVIF, HEIC | this project | HEIF Image Extension of Windows, where installed |
+
+- **Why answering more matters for PNG.** After asking several decoders, WIC initializes the one it keeps. The PNG
+  decoder of Windows is already initialized by the question and refuses (`WINCODEC_ERR_WRONGSTATE`), so WIC fails to
+  open any PNG file once a second PNG decoder is registered and the one of Windows is kept. The other decoders of
+  Windows do not have this problem. Because the PNG decoder of this project answers more, it is the one WIC keeps.
+- **HEIC in applications that prefer Microsoft.** The HEIF Image Extension answers as much as this project, so such
+  applications keep getting it. Without the HEVC Video Extension it cannot decode `.heic` files, and WIC does not
+  try another decoder. Explorer and applications without a preference get the decoder of this project.
+- WebP, AVIF, HEIC, JPEG XL and DNG are decoded by Windows 11 itself or by extensions from the Microsoft Store on many
+  machines. The installer selects these formats anyway; deselect a format to keep the decoder of Windows for it.
+
+How WIC chooses is not documented beyond "the best match"; the above is what the trace of its calls shows, and it
+may differ in other versions of Windows.
 
 ## Limitations
 
@@ -740,8 +752,10 @@ Windows 11 with every format of this project registered:
   source image are not carried over.
 - The duration of animation frames is not exposed to readers through a metadata query; decoders hand out the
   composited frames.
-- Decoders have no thumbnails, previews or palettes of their own (`WINCODEC_ERR_CODECNOTHUMBNAIL`,
-  `WINCODEC_ERR_PALETTEUNAVAILABLE`); indexed images decode to true color.
+- The thumbnail of a frame is the frame itself, reduced by WIC to at most 256 pixels on its longest side; thumbnails
+  stored in a file are not read. Decoders have no container thumbnail, preview or palette
+  (`WINCODEC_ERR_CODECNOTHUMBNAIL`, `WINCODEC_ERR_UNSUPPORTEDOPERATION`, `WINCODEC_ERR_PALETTEUNAVAILABLE`); indexed
+  images decode to true color.
 - Images are not rotated by the decoder. The EXIF orientation is available to the application through the metadata
   query reader, as with the codecs of Windows.
 - The DLL also exports the Brotli functions of the .NET runtime it contains; they are not part of its interface.

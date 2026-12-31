@@ -16,6 +16,7 @@ internal sealed unsafe partial class WicDecoder : IWICBitmapDecoder, IComExposed
 {
     private const uint CapabilityCanDecodeAllImages = 0x2;
     private const uint CapabilityCanEnumerateMetadata = 0x8;
+    private const uint CapabilityCanDecodeThumbnail = 0x10;
     private const int StreamBufferSize = 64 * 1024;
 
     private static readonly VtableSet s_vtables = VtableSet.Create(new ComInterfaceDefinition(WicGuids.IID_IWICBitmapDecoder, typeof(IWICBitmapDecoder), 14));
@@ -51,10 +52,12 @@ internal sealed unsafe partial class WicDecoder : IWICBitmapDecoder, IComExposed
         {
             if (FrameSource.Identify(input, ImageIdentifyMode.Header).Format == _format.Format)
             {
-                // When several decoders match a file, WIC asks each and keeps the one that answers the most. The
-                // frames enumerate their metadata blocks, so that is declared too. Answering less than the PNG
-                // decoder of Windows was observed to make WIC fail to open PNG files altogether (Windows 11).
-                *capability = CapabilityCanDecodeAllImages | CapabilityCanEnumerateMetadata;
+                // When several decoders match a file, WIC asks each and keeps the one that answers the most, so
+                // everything the frames do is declared: they enumerate their metadata blocks and give a thumbnail.
+                // A decoder that answers no more than the PNG decoder of Windows makes WIC keep that one, and WIC
+                // then fails to open the file: it initializes the decoder it already asked, which refuses that
+                // (observed on Windows 11 24H2).
+                *capability = CapabilityCanDecodeAllImages | CapabilityCanEnumerateMetadata | CapabilityCanDecodeThumbnail;
             }
         }
         catch (Exception e) when (e is ImageException or IOException or NotSupportedException)

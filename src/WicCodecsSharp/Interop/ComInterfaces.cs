@@ -253,6 +253,24 @@ internal unsafe partial interface IWICColorContext
     void GetExifColorSpace(uint* value);
 }
 
+/// <summary>WIC IWICBitmapScaler (the methods of IWICBitmapSource first).</summary>
+[GeneratedComInterface]
+[Guid("00000302-a8f2-4877-ba0a-fd2b6645fb94")]
+internal unsafe partial interface IWICBitmapScaler
+{
+    void GetSize(uint* width, uint* height);
+
+    void GetPixelFormat(Guid* pixelFormat);
+
+    void GetResolution(double* dpiX, double* dpiY);
+
+    void CopyPalette(nint palette);
+
+    void CopyPixels(WICRect* rect, uint stride, uint bufferSize, byte* buffer);
+
+    void Initialize(nint source, uint width, uint height, int mode);
+}
+
 /// <summary>WIC IWICComponentFactory (the methods of IWICImagingFactory first).</summary>
 [GeneratedComInterface]
 [Guid("412D0C3A-9650-44FA-AF5B-DD2A06C8E8FB")]
