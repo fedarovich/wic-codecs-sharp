@@ -56,6 +56,37 @@
   </Target>
 
   <!--
+    Profile-guided optimization. Profile\WicCodecsSharp.mibc records which code of the codecs runs often and with
+    which types, measured on the benchmarks (Profile\record-profile.ps1 records it anew). The compiler uses it to lay
+    out and inline the hot code. OptimizationPreference=Speed alone turns profiles on but finds none: the compiler
+    packages carry no profile. Like the substitutions above, the compiler gets a copy named after the content, so that
+    a new profile is a change of the compiler arguments.
+
+    The profile was recorded on a processor with AVX2 and is used for the build for such processors only. The x64
+    build for every processor gained as much on average with it but decoded WebP 6 % slower, and the x86 and the ARM64
+    build were not measured. -p:UseCodecProfile=true or false overrides this.
+  -->
+  <PropertyGroup>
+    <UseCodecProfile Condition="'$(UseCodecProfile)' == '' And '$(RuntimeIdentifier)' == 'win-x64' And '$(IlcInstructionSet)' == 'x86-64-v3'">true</UseCodecProfile>
+  </PropertyGroup>
+
+  <Target Name="AddCodecProfile" BeforeTargets="WriteIlcRspFileForCompilation" Condition="'$(UseCodecProfile)' == 'true'">
+    <PropertyGroup>
+      <_CodecProfile>$(MSBuildThisFileDirectory)Profile\WicCodecsSharp.mibc</_CodecProfile>
+    </PropertyGroup>
+    <GetFileHash Files="$(_CodecProfile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="_CodecProfileHash" />
+    </GetFileHash>
+    <PropertyGroup>
+      <_CodecProfileCopy>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)WicCodecsSharp.$(_CodecProfileHash.Substring(0, 16)).mibc', '$(MSBuildProjectDirectory)'))</_CodecProfileCopy>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_CodecProfile)" DestinationFiles="$(_CodecProfileCopy)" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <IlcArg Include="--mibc:$(_CodecProfileCopy)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
     OptimizationPreference=Speed links the vectorized sort of the garbage collector (x64 and ARM64), which shortens
     collections of heaps with very many objects. The codecs keep pixels outside the garbage-collected heap and
     allocate few objects, so the DLL is linked without it. The build targets of the compiler have no switch for this

@@ -177,8 +177,8 @@ The loader takes the build for AVX2 when the processor has every one of these in
 registers they use; otherwise, and when that file is missing, it takes the other. The environment variable
 `WICCODECSSHARP_NO_AVX2=1` makes it take the build for every processor, to compare the two or to rule one out.
 
-Each of the two codecs is about 12 MB, and half a megabyte less without HEIC; the x86 and the ARM64 codec are about
-11 MB.
+The codec for every processor is 11.8 MB and the one for processors with AVX2 12.6 MB, each 0.6 MB less without
+HEIC; the x86 and the ARM64 codec are about 11 MB.
 
 What the build for AVX2 gains, on one thread at 1024² on the machine of the
 [benchmark results](#benchmark-results): JPEG encodes in 27 percent less time and decodes in 19 percent less; BMP
@@ -729,6 +729,29 @@ dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -p
 ./src/WicCodecsSharp.Loader/build-loader.ps1 -OutputDirectory artifacts/loader -Codec artifacts/dll/WicCodecsSharp.dll -Avx2Codec artifacts/dll-avx2/WicCodecsSharp.dll
 ```
 
+**Profile.** The x64 build for processors with AVX2 is optimized with a profile,
+`src/WicCodecsSharp/Profile/WicCodecsSharp.mibc`: which code of the codecs runs often, and with which types, recorded
+while the benchmarks ran on the JIT-compiled codec. The compiler lays out and inlines the hot code by it, which makes
+the codecs [about 4 percent faster](#what-the-profile-gains) on average and the DLL 0.5 MB larger. The JPEG encoder,
+the lossless WebP encoder and JPEG XL have no part in the profile: with it they were 4 to 10 percent slower than
+without.
+
+The other builds are compiled without the profile. It was recorded on a processor with AVX2; the x64 build for every
+processor gained as much on average with it, but decoded WebP 6 percent slower, and the x86 and the ARM64 build were
+not measured. `-p:UseCodecProfile=true` publishes any build with the profile, `-p:UseCodecProfile=false` without.
+
+The profile describes the code it was recorded with. After an update of the imaging library or a larger change of the
+codecs, record it anew, and measure it against a build without it before committing it:
+
+```powershell
+./src/WicCodecsSharp/Profile/record-profile.ps1 -InstallTool
+```
+
+The script runs the decode, encode and thumbnail benchmarks with instrumented code and turns the recording into the
+profile with `dotnet-pgo`, a tool of the .NET runtime repository that is not published on nuget.org. `-InstallTool`
+installs it into `artifacts/tools` from the feed the builds of the runtime are published on (`dotnet11-transport` of
+`dnceng`). Building the codecs needs neither the tool nor the feed.
+
 **Size.** The DLL is compiled for speed (`OptimizationPreference=Speed`), and three quarters of its code are the
 decoders and encoders of the imaging library. What does not cost speed is left out: culture data
 (`InvariantGlobalization`), the texts of framework exceptions, `EventSource`, the method names for stack traces
@@ -750,7 +773,7 @@ The repository:
 
 | | |
 |---|---|
-| `src/WicCodecsSharp` | The codecs. `Formats/FormatRegistry.cs` is the table every format is described in; registration, the installer and the tables of this README derive from it. |
+| `src/WicCodecsSharp` | The codecs. `Formats/FormatRegistry.cs` is the table every format is described in; registration, the installer and the tables of this README derive from it. `Profile/` holds the [profile](#build) the compiler optimizes with and the script that records it. |
 | `src/WicCodecsSharp.Tests` | Tests (TUnit). |
 | `src/WicCodecsSharp.Benchmarks` | Benchmarks (BenchmarkDotNet). |
 | `src/WicCodecsSharp.RegGen` | Generates the registration of the installer (`wxs`) and the tables of this README (`readme`, `check`). |
@@ -967,6 +990,49 @@ PNG and WebP stand for the formats that work on one thread. DDS and KTX 2.0 stor
 block compression is chosen, and only the block compressions are divided. AVIF decodes its filters on several
 threads, which shows at 4096². With 16 threads, the logical processors of this machine, a separate measurement
 gained another 5 to 30 percent on the formats above, and nothing on JPEG.
+
+#### What the profile gains
+
+The build for [processors with AVX2](#processors-with-avx2) through COM, compiled without and with the
+[profile](#build), everything else alike. In parentheses: the time with the profile divided by the time without. The
+means of two short runs of each build, taken in turns.
+Decoding:
+
+| Format | 1024² without | 1024² with the profile | 4096² without | 4096² with the profile |
+|---|---:|---:|---:|---:|
+| Avif | 168 ms | 146 ms (0.87×) | 1.28 s | 1.12 s (0.87×) |
+| Bmp | 518 µs | 541 µs (1.04×) | | |
+| Gif | 3.44 ms | 3.34 ms (0.97×) | | |
+| Heic | 20.0 ms | 17.3 ms (0.86×) | 232 ms | 229 ms (0.99×) |
+| Jpeg | 2.28 ms | 2.28 ms (1.00×) | 32.6 ms | 31.9 ms (0.98×) |
+| Jpeg2000 | 17.1 ms | 16.0 ms (0.94×) | 280 ms | 272 ms (0.97×) |
+| JpegXl | 29.4 ms | 28.6 ms (0.97×) | 390 ms | 392 ms (1.01×) |
+| OpenExr | 2.22 ms | 2.15 ms (0.97×) | | |
+| Png | 4.66 ms | 4.69 ms (1.01×) | 68.8 ms | 70.5 ms (1.02×) |
+| Tiff | 2.64 ms | 2.59 ms (0.98×) | 50.0 ms | 48.1 ms (0.96×) |
+| WebP | 9.48 ms | 8.78 ms (0.93×) | 148 ms | 140 ms (0.95×) |
+
+Encoding:
+
+| Format | 1024² without | 1024² with the profile | 4096² without | 4096² with the profile |
+|---|---:|---:|---:|---:|
+| Bmp | 1.34 ms | 1.30 ms (0.97×) | | |
+| Gif | 25.8 ms | 21.0 ms (0.82×) | 332 ms | 264 ms (0.79×) |
+| Jpeg | 2.34 ms | 2.32 ms (0.99×) | 35.4 ms | 35.7 ms (1.01×) |
+| Jpeg2000 | 26.3 ms | 22.2 ms (0.84×) | 381 ms | 335 ms (0.88×) |
+| JpegXl | 139 ms | 140 ms (1.01×) | 950 ms | 969 ms (1.02×) |
+| OpenExr | 46.5 ms | 46.2 ms (0.99×) | | |
+| Png | 147 ms | 146 ms (0.99×) | 2.08 s | 2.07 s (0.99×) |
+| Tiff | 10.2 ms | 10.3 ms (1.01×) | 154 ms | 153 ms (0.99×) |
+| WebP | 423 ms | 421 ms (1.00×) | | |
+
+Over the 20 cases at 1024² the profile takes 4.4 percent off the time (the geometric mean of the ratios is 0.956), and
+over the 14 at 4096² 4.2 percent. The gain is in the codecs with much code that runs on every pixel: GIF with its
+color reduction, JPEG 2000, AVIF, HEIC and WebP. Two runs of the same build differ by up to 3 percent, and by 5 for
+JPEG and TIFF encoding at 4096²; BMP at 1024² takes half a millisecond, where 4 percent are 23 µs.
+
+The profile was recorded on these benchmarks, so the formats, sizes and options measured here are the ones it knows
+best; other images may gain less. The tables of the other sections were measured before the profile.
 
 #### Against the imaging library called directly
 
