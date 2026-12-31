@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net11.0-windows</TargetFramework>
@@ -36,5 +36,30 @@
     <InternalsVisibleTo Include="WicCodecsSharp.Benchmarks" />
     <InternalsVisibleTo Include="WicCodecsSharp.RegGen" />
   </ItemGroup>
+
+  <!--
+    Without HEIC: see NoHeic.Substitutions.xml. The compiler gets a copy of the file whose name carries a hash of its
+    content, so that a change of the file is a change of the compiler arguments and the native code is generated anew.
+  -->
+  <Target Name="AddNoHeicSubstitutions" BeforeTargets="WriteIlcRspFileForCompilation" Condition="'$(NoHeicSupport)' == 'true'">
+    <PropertyGroup>
+      <_NoHeicSubstitutions>$(MSBuildThisFileDirectory)NoHeic.Substitutions.xml</_NoHeicSubstitutions>
+      <_NoHeicSubstitutionsHash>$([MSBuild]::StableStringHash($([System.IO.File]::ReadAllText('$(_NoHeicSubstitutions)'))))</_NoHeicSubstitutionsHash>
+      <_NoHeicSubstitutionsCopy>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)NoHeic.$(_NoHeicSubstitutionsHash).Substitutions.xml', '$(MSBuildProjectDirectory)'))</_NoHeicSubstitutionsCopy>
+    </PropertyGroup>
+    <Copy SourceFiles="$(_NoHeicSubstitutions)" DestinationFiles="$(_NoHeicSubstitutionsCopy)" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <IlcArg Include="--substitution:$(_NoHeicSubstitutionsCopy)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
+    A build without HEIC must not contain HEVC coding. The native binary names the classes it contains, so the names of
+    the decoder, the encoder and the entropy coders of the library are looked for in it.
+  -->
+  <Target Name="VerifyNoHevcCoding" AfterTargets="LinkNative" Condition="'$(NoHeicSupport)' == 'true'">
+    <Error Condition="$([System.IO.File]::ReadAllText('$(NativeBinary)').Contains('HevcDecoder')) Or $([System.IO.File]::ReadAllText('$(NativeBinary)').Contains('HevcEncoder')) Or $([System.IO.File]::ReadAllText('$(NativeBinary)').Contains('HevcCabac'))"
+           Text="The build without HEIC contains HEVC coding ($(NativeBinary)). Meziantou.Framework.Imaging probably changed: update NoHeic.Substitutions.xml and the decoder list in Directory.Build.props." />
+  </Target>
 
 </Project>

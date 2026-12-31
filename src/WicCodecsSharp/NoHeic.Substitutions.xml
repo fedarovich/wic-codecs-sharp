@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Applied to builds without HEIC (NO_HEIC_SUPPORT) only.
+
+  Meziantou.Framework.Imaging still recognizes HEIC files when its HEIC decoder is disabled, so the object that describes
+  HEVC to its HEIF container code stays in the binary. The AVIF encoder asks that kind of object for a picture encoder
+  through a virtual call, which is enough for the native AOT compiler to keep the HEVC encoder, although nothing can
+  reach it without the HEIC encoder class. Replacing the body of the method by a throw removes the HEVC encoder from the
+  binary.
+
+  The names are internals of the package version in Directory.Packages.props. The project fails the publish when a
+  build without HEIC still contains HEVC coding (see WicCodecsSharp.csproj).
+-->
+<linker>
+  <assembly fullname="Meziantou.Framework.Imaging">
+    <type fullname="Meziantou.Framework.Imaging.Internals.HeicBinding">
+      <method signature="Meziantou.Framework.Imaging.Internals.HeifPictureEncoder CreatePictureEncoder(Meziantou.Framework.Imaging.Internals.AllocationScope,Meziantou.Framework.Imaging.Internals.HeifPictureSettings&amp;)" body="remove" />
+    </type>
+  </assembly>
+</linker>

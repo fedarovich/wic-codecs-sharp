@@ -72,7 +72,8 @@ Notes:
 - Formats Windows has a codec for (PNG, JPEG, GIF, BMP, TIFF, ICO, CUR, DDS) are implemented too, but are not
   registered unless you ask for them: once registered, the codec of this project replaces the one of Windows for that
   format. See [When Windows has a codec too](#when-windows-has-a-codec-too).
-- The flavor **without HEIC** has no HEIC codec at all: the HEVC decoder is not in the binary.
+- The flavor **without HEIC** has no HEIC codec at all: neither the HEVC decoder nor the HEVC encoder is in the binary.
+  What remains is the code of the imaging library that recognizes a HEIC file and reads its headers.
 
 ## Install
 
@@ -627,8 +628,9 @@ dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -o
 ```
 
 **Without HEIC.** Define the preprocessor symbol `NO_HEIC_SUPPORT` in the project settings (`DefineConstants`), or pass
-`-p:NoHeicSupport=true`, which defines it. The HEIC codec is then not compiled and the HEVC decoder of the imaging
-library is trimmed out of the DLL.
+`-p:NoHeicSupport=true`, which defines it. The HEIC codec is then not compiled, and the HEVC decoder and encoder of the
+imaging library are left out of the DLL: the decoder through the feature switch of the library, the encoder through
+`src/WicCodecsSharp/NoHeic.Substitutions.xml`. The publish fails if the native binary still contains either.
 
 The repository:
 

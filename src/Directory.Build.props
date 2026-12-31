@@ -17,7 +17,8 @@
 
     Define the NO_HEIC_SUPPORT preprocessor symbol (DefineConstants) or pass -p:NoHeicSupport=true to build without HEIC:
     the HEIC codec classes are not compiled, and the HEVC decoder of Meziantou.Framework.Imaging is disabled through its
-    feature switch so that trimming / native AOT removes it from the binary.
+    feature switch so that trimming / native AOT removes it from the binary. The HEVC encoder is removed by
+    WicCodecsSharp/NoHeic.Substitutions.xml, and the publish fails if either is still found in the native binary.
   -->
   <PropertyGroup Condition="'$(NoHeicSupport)' == 'true'">
     <DefineConstants>$(DefineConstants);NO_HEIC_SUPPORT</DefineConstants>
