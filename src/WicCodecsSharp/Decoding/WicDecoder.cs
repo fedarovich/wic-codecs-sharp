@@ -78,7 +78,7 @@ internal sealed unsafe partial class WicDecoder : IWICBitmapDecoder, IComExposed
                 throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The decoder is already initialized.");
             }
 
-            Stream input = new BufferedStream(new ComStream(stream), StreamBufferSize);
+            Stream input = new BufferedComStream(stream, StreamBufferSize, fromStart: true);
             try
             {
                 var source = FrameSource.Open(_format, input);

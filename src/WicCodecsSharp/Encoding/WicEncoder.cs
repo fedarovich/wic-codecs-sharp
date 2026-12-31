@@ -62,7 +62,7 @@ internal sealed unsafe partial class WicEncoder : IWICBitmapEncoder, IComExposed
                 throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The encoder is already initialized.");
             }
 
-            _stream = new BufferedStream(new ComStream(stream), StreamBufferSize);
+            _stream = new BufferedComStream(stream, StreamBufferSize, fromStart: false);
             _session = new EncodeSession(_format, _stream);
             _started = Stopwatch.GetTimestamp();
             CodecConfiguration.AddObject();
