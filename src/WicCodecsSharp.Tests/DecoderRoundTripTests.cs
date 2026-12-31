@@ -284,8 +284,67 @@ public class DecoderRoundTripTests
     }
 
     [Test]
+    public async Task Scaled_decode_of_jpeg_xl_gives_an_eighth_of_a_lossy_photo()
+    {
+        var format = Samples.Format("JpegXl");
+        using var gradient = Samples.Gradient(1024, 768, alpha: false);
+        using var source = gradient.CloneAs<Rgb24>();
+        var data = Samples.Encode(format, source, new() { ["Lossless"] = false });
+        using var decoder = TestDecoder.Open(format, data);
+        using var whole = decoder.GetFrame(0);
+        using var banded = decoder.GetFrame(0);
+        using var full = decoder.GetFrame(0);
+        var pixelFormat = whole.PixelFormat;
+
+        // An eighth is the only reduction: a caller that wants more pixels than that gets the whole frame
+        var first = ReadScaled(whole, 100, 90, bands: 1);
+        var second = ReadScaled(whole, 100, 90, bands: 1);
+        var inBands = ReadScaled(banded, 128, 96, bands: 3);
+        var tooLarge = ReadScaled(full, 129, 96, bands: 2);
+
+        using var stream = new MemoryStream(data);
+        using var reference = Image.Load<Rgb24>(stream, new ImageDecodeOptions { TargetSize = new Size(100, 90) });
+        var expected = Samples.ToBuffer(reference, PixelFormat.Rgb24);
+
+        await Assert.That(pixelFormat).IsEqualTo(PixelFormat.Rgb24);
+        await Assert.That((first.Width, first.Height)).IsEqualTo((128, 96));
+        await Assert.That(first.Pixels.AsSpan().SequenceEqual(expected.Pixels)).IsTrue();
+        await Assert.That(second.Pixels.AsSpan().SequenceEqual(first.Pixels)).IsTrue();
+        await Assert.That(inBands.Pixels.AsSpan().SequenceEqual(first.Pixels)).IsTrue();
+        await Assert.That((tooLarge.Width, tooLarge.Height)).IsEqualTo((1024, 768));
+        await Assert.That(tooLarge.Pixels.AsSpan().SequenceEqual(Samples.ReferenceDecode(data, PixelFormat.Rgb24).Pixels)).IsTrue();
+    }
+
+    [Test]
+    public async Task Jpeg_xl_without_a_reduced_size_gives_the_whole_frame_decoded_once()
+    {
+        // A lossless file has no image of an eighth of its size, which only shows when it is decoded
+        var format = Samples.Format("JpegXl");
+        using var gradient = Samples.Gradient(320, 240, alpha: false);
+        using var source = gradient.CloneAs<Rgb24>();
+        var data = Samples.Encode(format, source, new() { ["Lossless"] = true });
+        var expected = Samples.ReferenceDecode(data, PixelFormat.Rgb24);
+        using var decoder = TestDecoder.Open(format, data);
+        using var banded = decoder.GetFrame(0);
+        using var whole = decoder.GetFrame(0);
+        using var plain = decoder.GetFrame(0);
+
+        var inBands = ReadScaled(banded, 20, 20, bands: 3);
+        var atOnce = ReadScaled(whole, 20, 20, bands: 1);
+        var again = ReadScaled(whole, 30, 30, bands: 1);
+        var read = plain.Read();
+
+        await Assert.That((inBands.Width, inBands.Height)).IsEqualTo((320, 240));
+        await Assert.That(inBands.Pixels.AsSpan().SequenceEqual(expected.Pixels)).IsTrue();
+        await Assert.That(atOnce.Pixels.AsSpan().SequenceEqual(expected.Pixels)).IsTrue();
+        await Assert.That(again.Pixels.AsSpan().SequenceEqual(expected.Pixels)).IsTrue();
+        await Assert.That(read.Pixels.AsSpan().SequenceEqual(expected.Pixels)).IsTrue();
+    }
+
+    [Test]
     [Arguments("Jpeg", true)]
     [Arguments("Jpeg2000", true)]
+    [Arguments("JpegXl", true)]
     [Arguments("Png", false)]
     [Arguments("Tiff", false)]
     public async Task Source_transform_is_only_exposed_by_formats_that_scale(string key, bool expected)

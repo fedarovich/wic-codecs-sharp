@@ -326,6 +326,28 @@ public class DecoderFeatureTests
     }
 
     [Test]
+    public async Task Thumbnail_of_a_lossy_jpeg_xl_photo_shows_the_whole_frame()
+    {
+        // Decoded at an eighth of the size; red grows from left to right and green from top to bottom
+        var format = Samples.Format("JpegXl");
+        using var gradient = Samples.Gradient(2400, 1200, alpha: false);
+        using var source = gradient.CloneAs<Rgb24>();
+        var data = Samples.Encode(format, source, new() { ["Lossless"] = false });
+
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+        var thumbnail = frame.ReadThumbnail();
+
+        await Assert.That((thumbnail.Width, thumbnail.Height)).IsEqualTo((256, 128));
+        foreach (var (x, y) in ((int, int)[])[(2, 2), (128, 64), (253, 125), (20, 110), (230, 15)])
+        {
+            var pixel = thumbnail.Pixels.AsSpan((y * thumbnail.Stride) + (x * 4), 4).ToArray();
+            await Assert.That(Math.Abs(pixel[2] - x)).IsLessThanOrEqualTo(8);
+            await Assert.That(Math.Abs(pixel[1] - (y * 255 / 127))).IsLessThanOrEqualTo(8);
+        }
+    }
+
+    [Test]
     public async Task Frame_of_thumbnail_size_is_its_own_thumbnail()
     {
         var format = Samples.Format("Png");

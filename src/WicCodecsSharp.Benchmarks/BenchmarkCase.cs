@@ -66,6 +66,14 @@ public sealed record BenchmarkCase(string Key, int Size)
     /// <returns>The cases.</returns>
     public static IEnumerable<BenchmarkCase> LargeFiles() => Inbox().Where(c => c.Key == "Bmp" && c.Size >= 1024);
 
+    /// <summary>Lists every format at the sizes that are larger than a thumbnail.</summary>
+    /// <returns>The cases.</returns>
+    public static IEnumerable<BenchmarkCase> Thumbnails() => All().Where(c => c.Size > 256);
+
+    /// <summary>Lists the formats Windows has its own codec for, at the sizes that are larger than a thumbnail.</summary>
+    /// <returns>The cases.</returns>
+    public static IEnumerable<BenchmarkCase> InboxThumbnails() => Inbox().Where(c => c.Size > 256);
+
     /// <inheritdoc />
     public override string ToString() => $"{Key} {Size}";
 

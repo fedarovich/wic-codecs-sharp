@@ -116,6 +116,90 @@ internal static unsafe class WicDriver
         }
     }
 
+    /// <summary>
+    /// Reads the thumbnail of the first frame of a stream, at most 256 pixels wide and high, and releases the decoder.
+    /// </summary>
+    /// <param name="decoderPointer">An IWICBitmapDecoder; the call consumes the reference.</param>
+    /// <param name="stream">The stream, positioned at the start of the file.</param>
+    /// <param name="buffer">The buffer that receives the pixels, <see cref="MaxBytesPerPixel"/> bytes per pixel wide.</param>
+    /// <param name="bufferSize">The size of the buffer.</param>
+    /// <param name="fromFrame">
+    /// <see langword="true"/> to ask the frame for its thumbnail (<c>GetThumbnail</c>); <see langword="false"/> to put the
+    /// scaler of WIC on the frame, which is how an application gets a thumbnail from a decoder that stores none.
+    /// </param>
+    /// <returns>The width of the thumbnail.</returns>
+    public static int Thumbnail(nint decoderPointer, nint stream, byte* buffer, nuint bufferSize, bool fromFrame)
+    {
+        const uint ThumbnailSize = 256;
+        const int InterpolationFant = 3;
+        var decoder = ComRuntime.Attach<IWICBitmapDecoder>(decoderPointer);
+        try
+        {
+            decoder.Initialize(stream, 0);
+            nint framePointer;
+            decoder.GetFrame(0, &framePointer);
+            var frame = ComRuntime.Attach<IWICBitmapFrameDecode>(framePointer);
+            try
+            {
+                nint thumbnailPointer;
+                if (fromFrame)
+                {
+                    frame.GetThumbnail(&thumbnailPointer);
+                }
+                else
+                {
+                    uint frameWidth, frameHeight;
+                    frame.GetSize(&frameWidth, &frameHeight);
+                    var longestSide = Math.Max(Math.Max(frameWidth, frameHeight), ThumbnailSize);
+                    var factory = ComRuntime.CreateFactory();
+                    try
+                    {
+                        factory.CreateBitmapScaler(&thumbnailPointer);
+                        var scaler = ComRuntime.Wrap<IWICBitmapScaler>(thumbnailPointer);
+                        try
+                        {
+                            scaler.Initialize(framePointer, Math.Max(1, frameWidth * ThumbnailSize / longestSide), Math.Max(1, frameHeight * ThumbnailSize / longestSide), InterpolationFant);
+                        }
+                        catch
+                        {
+                            Marshal.Release(thumbnailPointer);
+                            throw;
+                        }
+                        finally
+                        {
+                            ComRuntime.Release(scaler);
+                        }
+                    }
+                    finally
+                    {
+                        ComRuntime.Release(factory);
+                    }
+                }
+
+                var thumbnail = ComRuntime.Attach<IWICBitmapSource>(thumbnailPointer);
+                try
+                {
+                    uint width, height;
+                    thumbnail.GetSize(&width, &height);
+                    thumbnail.CopyPixels(null, width * MaxBytesPerPixel, (uint)Math.Min(bufferSize, uint.MaxValue), buffer);
+                    return (int)width;
+                }
+                finally
+                {
+                    ComRuntime.Release(thumbnail);
+                }
+            }
+            finally
+            {
+                ComRuntime.Release(frame);
+            }
+        }
+        finally
+        {
+            ComRuntime.Release(decoder);
+        }
+    }
+
     /// <summary>Encodes one frame into a new memory stream and releases the encoder.</summary>
     /// <param name="encoderPointer">An IWICBitmapEncoder; the call consumes the reference.</param>
     /// <param name="width">The width of the frame.</param>

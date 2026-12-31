@@ -183,6 +183,8 @@ internal sealed class SequentialFrameSource : FrameSource
     private readonly int _frameCount;
     private FrameReader? _reader;
     private (int Width, int Height, int ClosestWidth, int ClosestHeight) _closest;
+    private Image? _loaded;
+    private bool _hasNoReducedSize;
 
     /// <summary>Initializes a new instance of the <see cref="SequentialFrameSource"/> class.</summary>
     /// <param name="format">The format of the image.</param>
@@ -207,6 +209,11 @@ internal sealed class SequentialFrameSource : FrameSource
     /// <inheritdoc />
     public override FramePixels Decode(int index)
     {
+        if (TakeLoaded(_description.Width, _description.Height) is { } loaded)
+        {
+            return loaded;
+        }
+
         var pixels = NativeFramePixels.Allocate(_description.PixelFormat, _description.Width, _description.Height);
         try
         {
@@ -224,8 +231,14 @@ internal sealed class SequentialFrameSource : FrameSource
     public override unsafe bool TryDecodeInto(int index, int width, int height, byte* destination, int stride)
     {
         var fullSize = width == _description.Width && height == _description.Height;
-        if (!fullSize && !SupportsScaling)
+        if (!fullSize && (!SupportsScaling || Format.ScalesOnlyWhenLoaded))
         {
+            return false;
+        }
+
+        if (_loaded is not null && _loaded.Width == width && _loaded.Height == height)
+        {
+            // Already decoded, while finding the size the file reduces to: the frame takes that image
             return false;
         }
 
@@ -255,10 +268,18 @@ internal sealed class SequentialFrameSource : FrameSource
         height = Math.Max(height, 1);
         if (_closest.Width != width || _closest.Height != height)
         {
-            // The library picks the reduction; the header it then reports is the size it will produce
-            CloseReader();
-            using var reader = OpenReader(new Size(width, height));
-            _closest = (width, height, reader.Info.Width, reader.Info.Height);
+            if (Format.ScalesOnlyWhenLoaded)
+            {
+                var (closestWidth, closestHeight) = LoadReduced(width, height);
+                _closest = (width, height, closestWidth, closestHeight);
+            }
+            else
+            {
+                // The library picks the reduction; the header it then reports is the size it will produce
+                CloseReader();
+                using var reader = OpenReader(new Size(width, height));
+                _closest = (width, height, reader.Info.Width, reader.Info.Height);
+            }
         }
 
         return (_closest.ClosestWidth, _closest.ClosestHeight);
@@ -277,6 +298,19 @@ internal sealed class SequentialFrameSource : FrameSource
             return base.DecodeScaled(index, width, height);
         }
 
+        if (Format.ScalesOnlyWhenLoaded)
+        {
+            var loaded = TakeLoaded(width, height);
+            if (loaded is null)
+            {
+                LoadReduced(width, height);
+                loaded = TakeLoaded(width, height);
+            }
+
+            return loaded
+                ?? throw new WicException(HResults.WINCODEC_ERR_INVALIDPARAMETER, $"The frame does not decode at {width}x{height}; ask GetClosestSize for a size it decodes at.");
+        }
+
         var pixels = NativeFramePixels.Allocate(_description.PixelFormat, width, height);
         try
         {
@@ -291,7 +325,60 @@ internal sealed class SequentialFrameSource : FrameSource
     }
 
     /// <inheritdoc />
-    public override void Dispose() => CloseReader();
+    public override void Dispose()
+    {
+        CloseReader();
+        ReleaseLoaded();
+    }
+
+    // A format whose reduced size only comes from decoding the file at once (JPEG XL: an eighth of the size, from the
+    // low-frequency image of a lossy still image without extra channels) tells the size it reduces to by decoding. The
+    // image is kept for the frame, which asks for it next. A file that has no reduced size comes out whole: the frame
+    // takes that, so nothing is decoded twice
+    private (int Width, int Height) LoadReduced(int width, int height)
+    {
+        const int Reduction = 8;
+        var full = (_description.Width, _description.Height);
+        if (_hasNoReducedSize || _frameCount != 1
+            || (_description.Width + Reduction - 1) / Reduction < width || (_description.Height + Reduction - 1) / Reduction < height)
+        {
+            return full;
+        }
+
+        CloseReader();
+        ReleaseLoaded();
+        Stream.Position = 0;
+        var target = _description.PixelFormat;
+        var image = PixelDispatch.Load(target, Stream, new ImageDecodeOptions
+        {
+            Configuration = CodecConfiguration.Default,
+            TargetSize = new Size(width, height),
+            CmykConversion = PixelFormats.IsCmyk(target) ? null : CmykConversionOptions.Default,
+        });
+        _loaded = image;
+        _hasNoReducedSize = (image.Width, image.Height) == full;
+        return (image.Width, image.Height);
+    }
+
+    private ImageFramePixels? TakeLoaded(int width, int height)
+    {
+        var image = _loaded;
+        if (image is null || image.Width != width || image.Height != height)
+        {
+            return null;
+        }
+
+        // The library decoded into memory of its own, which becomes the store of the frame
+        _loaded = null;
+        return new ImageFramePixels(image, 0, ownsImage: true);
+    }
+
+    private void ReleaseLoaded()
+    {
+        var image = _loaded;
+        _loaded = null;
+        image?.Dispose();
+    }
 
     private static void ReadUpTo(FrameReader reader, int index, Image target)
     {

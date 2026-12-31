@@ -46,7 +46,7 @@ Every format has a decoder and an encoder. "Key" is the name used to select a fo
 | CUR | `Cur` | `.cur` | sizes | 32bppBGRA, 32bppRGBA, 24bppRGB | 32bppBGRA, 32bppRGBA, 24bppRGB | no (Windows has a codec) |
 | ANI | `Ani` | `.ani` | animation | 32bppBGRA, 32bppRGBA, 24bppRGB | 32bppBGRA, 32bppRGBA, 24bppRGB | yes |
 | AVIF | `Avif` | `.avif` `.avifs` | animation | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | yes |
-| JPEG XL | `JpegXl` | `.jxl` | animation | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray, 128bppRGBAFloat, 64bppRGBAHalf, 32bppGrayFloat | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | yes |
+| JPEG XL | `JpegXl` | `.jxl` | animation | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray, 128bppRGBAFloat, 64bppRGBAHalf, 32bppGrayFloat (scaled decode) | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | yes |
 | HEIC | `Heic` | `.heic` `.heif` `.heics` `.heifs` | animation | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | yes |
 | JPEG 2000 | `Jpeg2000` | `.jp2` `.j2k` `.j2c` `.jpc` `.jpx` `.jpf` `.jph` `.jhc` | one | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray (scaled decode) | 32bppBGRA, 32bppRGBA, 24bppRGB, 8bppGray, 64bppRGBA, 48bppRGB, 16bppGray | yes |
 | OpenEXR | `OpenExr` | `.exr` | one | 128bppRGBAFloat, 64bppRGBAHalf, 32bppGrayFloat | 128bppRGBAFloat, 64bppRGBAHalf, 32bppGrayFloat | yes |
@@ -68,9 +68,13 @@ Notes:
 - **Decodes to** lists the WIC pixel formats a decoder can hand out without a format converter. The frame reports the
   format closest to what the file stores; 8-bit images with alpha are `32bppBGRA`.
 - **Scaled decode**: these decoders implement `IWICBitmapSourceTransform` and decode straight to a smaller size, which
-  is what makes thumbnails of very large files cheap.
+  is what makes thumbnails of very large files cheap: JPEG at a half, a quarter and an eighth of the size, JPEG 2000
+  at every power of two its wavelet levels give, and JPEG XL at an eighth, for the lossy still images without
+  transparency that photos are (any other JPEG XL file comes out whole).
 - **Thumbnails**: every frame gives a thumbnail (`IWICBitmapFrameDecode::GetThumbnail`) of at most 256 pixels, decoded
-  at a reduced size where the format allows.
+  at a reduced size where the format allows. A file of another format is decoded whole, on
+  [several threads](#threads) where its format divides the work, and reduced by WIC.
+  [How long that takes](#thumbnails).
 - Formats Windows has a codec for (PNG, JPEG, GIF, BMP, TIFF, ICO, CUR, DDS) are implemented too, but are not
   registered unless you ask for them: once registered, the codec of this project replaces the one of Windows for that
   format. See [When Windows has a codec too](#when-windows-has-a-codec-too).
@@ -283,7 +287,7 @@ What the codecs implement:
 
 | | Interfaces | Supported |
 |---|---|---|
-| Decoder | `IWICBitmapDecoder`, `IWICBitmapFrameDecode`, `IWICBitmapSourceTransform`, `IWICMetadataBlockReader` | frames, size, resolution, pixels in any offered pixel format, scaled decode (JPEG, JPEG 2000), ICC profiles (`GetColorContexts`), EXIF and XMP (`GetMetadataQueryReader`: `/ifd/...`, `/ifd/exif/...`, `/ifd/gps/...`, `/xmp/...`) |
+| Decoder | `IWICBitmapDecoder`, `IWICBitmapFrameDecode`, `IWICBitmapSourceTransform`, `IWICMetadataBlockReader` | frames, size, resolution, pixels in any offered pixel format, scaled decode (JPEG, JPEG 2000, JPEG XL), ICC profiles (`GetColorContexts`), EXIF and XMP (`GetMetadataQueryReader`: `/ifd/...`, `/ifd/exif/...`, `/ifd/gps/...`, `/xmp/...`) |
 | Encoder | `IWICBitmapEncoder`, `IWICBitmapFrameEncode`, `IPropertyBag2` options | `WritePixels`, `WriteSource` (with pixel format conversion), resolution, ICC profiles (`SetColorContexts`), several frames where the format has them |
 
 All objects are free threaded (`ThreadingModel=Both`).
@@ -771,7 +775,8 @@ on several whatever the machine.
 
 The benchmarks measure decoding and encoding of every format at 256², 1024² and 4096² pixels, with allocations:
 the codec through COM against the imaging library called directly, and against the codec of Windows for the formats
-Windows has one for. One more writes a BMP to the streams applications use: memory, global memory and a file.
+Windows has one for. One more writes a BMP to the streams applications use: memory, global memory and a file. Two
+more ask for the thumbnail of a frame, of every format and against the decoders of Windows.
 
 ```powershell
 dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *
@@ -848,6 +853,60 @@ encoders on the streams applications use:
 | File (`SHCreateStreamOnFileEx`) | 5.77 ms | 2.18 ms (0.38×) | 53.6 ms | 23.4 ms (0.44×) |
 
 The codec gives the stream the size of the file before it writes the pixels (see [Memory and limits](#memory-and-limits)).
+
+#### Thumbnails
+
+The time to get the thumbnail of a frame, at most 256 pixels wide and high, as a file manager does: create the
+decoder, open the file, ask the frame for its thumbnail (`GetThumbnail`) and copy the pixels. The files are stored
+as photos are: without transparency, and lossy where the format is one for photos (JPEG XL). The codec is the native
+AOT DLL, as above.
+
+Against the decoders of Windows, which have no thumbnail for these files: an application puts the scaler of WIC on
+their frame, and the JPEG decoder of Windows decodes at a reduced size for it, as the one of this project does.
+
+| Format | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
+|---|---:|---:|---:|---:|
+| Bmp | 1.24 ms | 2.49 ms (2.01×) | 9.77 ms | 30.8 ms (3.16×) |
+| Gif | 3.49 ms | 5.70 ms (1.63×) | 48.8 ms | 90.4 ms (1.85×) |
+| Jpeg | 1.46 ms | 2.12 ms (1.45×) | 18.6 ms | 28.4 ms (1.52×) |
+| Png | 7.94 ms | 5.85 ms (0.74×) | 107 ms | 74.8 ms (0.70×) |
+| Tiff | 10.2 ms | 3.10 ms (0.30×) | 150 ms | 43.2 ms (0.29×) |
+
+Every format, on one thread (`WICCODECSSHARP_THREADS=1`) and with the eight threads the codecs take on this
+machine by default. In parentheses: the time with eight threads divided by the time with one.
+
+| Format | 1024² one thread | 1024² eight threads | 4096² one thread | 4096² eight threads |
+|---|---:|---:|---:|---:|
+| Avif | 164 ms | 164 ms (1.00×) | 2.47 s | 1.24 s (0.50×) |
+| Bmp | 2.46 ms | 2.40 ms (0.98×) | 34.0 ms | 31.2 ms (0.92×) |
+| Cineon | 14.8 ms | 14.8 ms (1.00×) | 222 ms | 222 ms (1.00×) |
+| Dds | 2.20 ms | 2.28 ms (1.04×) | 34.2 ms | 31.4 ms (0.92×) |
+| Dng | 94.4 ms | 94.2 ms (1.00×) | 1.48 s | 1.49 s (1.01×) |
+| Dpx | 5.00 ms | 5.26 ms (1.05×) | 66.4 ms | 67.0 ms (1.01×) |
+| Gif | 5.71 ms | 5.60 ms (0.98×) | 90.9 ms | 91.9 ms (1.01×) |
+| Heic | 100 ms | 22.0 ms (0.22×) | 1.23 s | 252 ms (0.21×) |
+| Jpeg | 2.32 ms | 2.11 ms (0.91×) | 29.6 ms | 28.1 ms (0.95×) |
+| Jpeg2000 | 7.61 ms | 1.78 ms (0.23×) | 15.0 ms | 6.69 ms (0.45×) |
+| JpegXl | 22.8 ms | 8.72 ms (0.38×) | 57.6 ms | 57.0 ms (0.99×) |
+| Ktx2 | 2.14 ms | 2.14 ms (1.00×) | 32.1 ms | 30.8 ms (0.96×) |
+| OpenExr | 17.0 ms | 6.85 ms (0.40×) | 237 ms | 85.3 ms (0.36×) |
+| Png | 5.85 ms | 5.82 ms (0.99×) | 74.9 ms | 74.6 ms (1.00×) |
+| Pnm | 1.55 ms | 1.47 ms (0.95×) | 20.5 ms | 19.5 ms (0.95×) |
+| Psd | 4.78 ms | 4.65 ms (0.97×) | 71.8 ms | 70.6 ms (0.98×) |
+| Qoi | 8.50 ms | 8.39 ms (0.99×) | 127 ms | 126 ms (0.99×) |
+| Radiance | 9.95 ms | 9.98 ms (1.00×) | 142 ms | 143 ms (1.01×) |
+| Tga | 2.49 ms | 2.50 ms (1.00×) | 33.0 ms | 33.1 ms (1.00×) |
+| Tiff | 8.98 ms | 3.11 ms (0.35×) | 137 ms | 42.4 ms (0.31×) |
+| WebP | 10.9 ms | 10.9 ms (1.00×) | 162 ms | 162 ms (1.00×) |
+
+- JPEG, JPEG 2000 and, at 4096², JPEG XL never decode the whole image. The JPEG XL image of 1024² is too small for
+  an eighth of it to make a thumbnail of 256 pixels, and is decoded whole. Decoded whole, the 4096² image took about
+  115 ms on eight threads and 350 ms on one in a separate measurement.
+- The time of a JPEG thumbnail is the entropy decoding of the whole file, which stays on one thread.
+- A raw photo (DNG) is developed whole and on one thread, and AVIF decodes slowly: more than a second for 16
+  megapixels. The previews and thumbnails stored in such files are not read (see [Limitations](#limitations)).
+- A BMP takes two to three times as long as with the decoder of Windows, and the other formats that store pixels as
+  they are take as long as a BMP: the frame is decoded whole into memory of its own before WIC reduces it.
 
 #### What the threads gain
 
@@ -1055,6 +1114,9 @@ Encoding:
   last codec object is released.
 - Each [thread](#threads) that works on an image has working memory of its own, so a large image takes more memory
   while several threads decode or encode it.
+- A JPEG XL file tells whether it decodes at an eighth of its size only when it is decoded. A caller that asks for
+  the closest size (`IWICBitmapSourceTransform::GetClosestSize`) of a file that turns out to have no reduced size
+  has decoded the whole image by then; it is kept for the frame, which gives it out without decoding again.
 - A decode may use up to half of the physical memory of the machine; a file that would need more is refused with
   `E_OUTOFMEMORY` instead of exhausting the process. A 32-bit process is further limited by its address space.
 - A native AOT DLL cannot be unloaded: `DllCanUnloadNow` always answers `S_FALSE`.
@@ -1120,7 +1182,8 @@ may differ in other versions of Windows.
 - The duration of animation frames is not exposed to readers through a metadata query; decoders hand out the
   composited frames.
 - The thumbnail of a frame is the frame itself, reduced by WIC to at most 256 pixels on its longest side; thumbnails
-  stored in a file are not read. Decoders have no container thumbnail, preview or palette
+  and previews stored in a file (HEIC, AVIF, DNG, OpenEXR, the EXIF of a JPEG) are not read. Decoders have no
+  container thumbnail, preview or palette
   (`WINCODEC_ERR_CODECNOTHUMBNAIL`, `WINCODEC_ERR_UNSUPPORTEDOPERATION`, `WINCODEC_ERR_PALETTEUNAVAILABLE`); indexed
   images decode to true color.
 - Images are not rotated by the decoder. The EXIF orientation is available to the application through the metadata
