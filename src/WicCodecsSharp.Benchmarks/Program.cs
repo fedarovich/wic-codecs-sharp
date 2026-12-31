@@ -30,7 +30,7 @@ public static class Program
         // benchmark, with all its iterations, five minutes by default.
         var toolchain = new InProcessEmitToolchain(TimeSpan.FromHours(2), logOutput: true);
         var job = TakeJob(ref args) ?? Job.Default.WithWarmupCount(2).WithIterationCount(6).WithLaunchCount(1);
-        var config = DefaultConfig.Instance.AddJob(job.WithToolchain(toolchain)).WithOptions(ConfigOptions.JoinSummary);
+        var config = DefaultConfig.Instance.AddJob(job.WithToolchain(toolchain)).AddColumn(new FileSizeColumn()).WithOptions(ConfigOptions.JoinSummary);
         var summaries = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, config);
         return summaries.Any() ? 0 : 1;
     }

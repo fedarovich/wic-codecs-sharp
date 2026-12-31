@@ -17,6 +17,8 @@ public unsafe class EncodeBenchmarks
     private FormatDescriptor _format = null!;
     private NativeFramePixels? _pixels;
     private Guid _pixelFormat;
+    private long _librarySize;
+    private long _codecSize;
 
     /// <summary>Gets or sets the format and the size of the image.</summary>
     [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.All))]
@@ -31,7 +33,12 @@ public unsafe class EncodeBenchmarks
     }
 
     [GlobalCleanup]
-    public void Cleanup() => _pixels?.Dispose();
+    public void Cleanup()
+    {
+        _pixels?.Dispose();
+        FileSizes.Record(typeof(EncodeBenchmarks), nameof(Library), _librarySize, Case);
+        FileSizes.Record(typeof(EncodeBenchmarks), nameof(Codec), _codecSize, Case);
+    }
 
     /// <summary>The imaging library, saving an image to a memory stream.</summary>
     /// <returns>The size of the file.</returns>
@@ -40,20 +47,20 @@ public unsafe class EncodeBenchmarks
     {
         using var stream = new MemoryStream();
         _pixels!.Image.Save(stream, _format.EncoderFactory(new OptionValues()));
-        return stream.Length;
+        return _librarySize = stream.Length;
     }
 
     /// <summary>The WIC encoder of this project: create, Initialize, CreateNewFrame, WritePixels, Commit, release.</summary>
     /// <returns>The size of the file.</returns>
     [Benchmark]
     public long Codec() =>
-        WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
+        _codecSize = WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
 }
 
 /// <summary>
 /// Encoding the formats Windows has its own codec for, GIF excepted (see <see cref="BenchmarkCase.InboxEncoders"/>), each
 /// encoder with its default options and the pixel format it prefers for a color image: the encoder of this project
-/// against the one of Windows. The files differ in size, which the benchmark returns; compare the times with that in mind.
+/// against the one of Windows. The files differ in size, which the column "File" of the summary shows; compare the times with that in mind.
 /// </summary>
 [MemoryDiagnoser]
 public unsafe class InboxEncodeBenchmarks
@@ -63,6 +70,8 @@ public unsafe class InboxEncodeBenchmarks
     private Guid _pixelFormat;
     private byte* _inboxPixels;
     private Guid _inboxPixelFormat;
+    private long _windowsSize;
+    private long _codecSize;
 
     /// <summary>Gets or sets the format and the size of the image.</summary>
     [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.InboxEncoders))]
@@ -87,19 +96,21 @@ public unsafe class InboxEncodeBenchmarks
     {
         _pixels?.Dispose();
         NativeMemory.Free(_inboxPixels);
+        FileSizes.Record(typeof(InboxEncodeBenchmarks), nameof(Windows), _windowsSize, Case);
+        FileSizes.Record(typeof(InboxEncodeBenchmarks), nameof(Codec), _codecSize, Case);
     }
 
     /// <summary>The encoder of Windows.</summary>
     /// <returns>The size of the file.</returns>
     [Benchmark(Baseline = true)]
     public long Windows() =>
-        WicDriver.Encode(WicDriver.CreateInboxEncoder(_format.ContainerFormat), Case.Size, Case.Size, _inboxPixelFormat, _inboxPixels, (nuint)Case.Size * WicDriver.MaxBytesPerPixel);
+        _windowsSize = WicDriver.Encode(WicDriver.CreateInboxEncoder(_format.ContainerFormat), Case.Size, Case.Size, _inboxPixelFormat, _inboxPixels, (nuint)Case.Size * WicDriver.MaxBytesPerPixel);
 
     /// <summary>The encoder of this project.</summary>
     /// <returns>The size of the file.</returns>
     [Benchmark]
     public long Codec() =>
-        WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
+        _codecSize = WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
 }
 
 /// <summary>
@@ -115,6 +126,8 @@ public unsafe class EncodeStreamBenchmarks
     private Guid _pixelFormat;
     private byte* _inboxPixels;
     private Guid _inboxPixelFormat;
+    private long _windowsSize;
+    private long _codecSize;
 
     /// <summary>Gets or sets the size of the image.</summary>
     [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.LargeFiles))]
@@ -142,19 +155,21 @@ public unsafe class EncodeStreamBenchmarks
         _pixels?.Dispose();
         NativeMemory.Free(_inboxPixels);
         File.Delete(HostStreams.FilePath);
+        FileSizes.Record(typeof(EncodeStreamBenchmarks), nameof(Windows), _windowsSize, Case, Stream);
+        FileSizes.Record(typeof(EncodeStreamBenchmarks), nameof(Codec), _codecSize, Case, Stream);
     }
 
     /// <summary>The encoder of Windows.</summary>
     /// <returns>The size of the file.</returns>
     [Benchmark(Baseline = true)]
     public long Windows() =>
-        WicDriver.Encode(WicDriver.CreateInboxEncoder(_format.ContainerFormat), HostStreams.Create(Stream), Case.Size, Case.Size, _inboxPixelFormat, _inboxPixels, (nuint)Case.Size * WicDriver.MaxBytesPerPixel);
+        _windowsSize = WicDriver.Encode(WicDriver.CreateInboxEncoder(_format.ContainerFormat), HostStreams.Create(Stream), Case.Size, Case.Size, _inboxPixelFormat, _inboxPixels, (nuint)Case.Size * WicDriver.MaxBytesPerPixel);
 
     /// <summary>The encoder of this project.</summary>
     /// <returns>The size of the file.</returns>
     [Benchmark]
     public long Codec() =>
-        WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), HostStreams.Create(Stream), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
+        _codecSize = WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), HostStreams.Create(Stream), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
 }
 
 /// <summary>The pixels the encode benchmarks start from.</summary>

@@ -820,7 +820,8 @@ on several whatever the machine.
 The benchmarks measure decoding and encoding of every format at 256², 1024² and 4096² pixels, with allocations:
 the codec through COM against the imaging library called directly, and against the codec of Windows for the formats
 Windows has one for. One more writes a BMP to the streams applications use: memory, global memory and a file. Two
-more ask for the thumbnail of a frame, of every format and against the decoders of Windows.
+more ask for the thumbnail of a frame, of every format and against the decoders of Windows. The encode benchmarks
+show the size of the file they wrote in the column `File`.
 
 ```powershell
 dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *
@@ -879,8 +880,18 @@ Encoding:
 | Png | 4.21 ms | 4.70 ms (1.12×) | 55.7 ms | 107 ms (1.92×) | 684 ms | 1.80 s (2.64×) |
 | Tiff | 1.87 ms | 1.76 ms (0.94×) | 28.6 ms | 12.0 ms (0.42×) | 421 ms | 153 ms (0.36×) |
 
-Each encoder writes with its own defaults, so the files differ in size and the times do not compare like for like.
-GIF is not in the encoding table: the GIF encoder of Windows only takes indexed pixels with a palette the application
+The files they write:
+
+| Format | 256² Windows | 256² codec | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
+|---|---:|---:|---:|---:|---:|---:|
+| Bmp | 192 KB | 192 KB (1.00×) | 3.00 MB | 3.00 MB (1.00×) | 48.0 MB | 48.0 MB (1.00×) |
+| Jpeg | 9.66 KB | 6.95 KB (0.72×) | 128 KB | 88.0 KB (0.69×) | 1.91 MB | 1.27 MB (0.66×) |
+| Png | 68.9 KB | 70.0 KB (1.02×) | 972 KB | 925 KB (0.95×) | 12.5 MB | 11.7 MB (0.94×) |
+| Tiff | 79.3 KB | 160 KB (2.02×) | 1.12 MB | 2.08 MB (1.86×) | 15.9 MB | 30.3 MB (1.91×) |
+
+Each encoder writes with its own defaults, so the times do not compare like for like: the JPEG of the codec is about
+0.7 times the size of the one of Windows, and its TIFF about twice. In parentheses: the size of the file of the codec
+divided by the size of the file of Windows. GIF is not in the encoding table: the GIF encoder of Windows only takes indexed pixels with a palette the application
 builds, so it does not do the color reduction that is most of the work of the encoder of this project.
 
 JPEG, from about a megapixel, and TIFF are ahead of Windows because they work on
@@ -1083,32 +1094,37 @@ Decoding:
 
 Encoding:
 
-| Format | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
-|---|---:|---:|---:|---:|---:|---:|
-| Ani | 9.45 ms | 9.62 ms (1.02×) | | | | |
-| Avif | 267 ms | 268 ms (1.00×) | 3.71 s | 3.71 s (1.00×) | 30.1 s | 29.9 s (0.99×) |
-| Bmp | 66.0 µs | 97.1 µs (1.47×) | 1.17 ms | 1.31 ms (1.12×) | 20.6 ms | 17.6 ms (0.85×) |
-| Cineon | 1.12 ms | 1.07 ms (0.95×) | 16.9 ms | 17.6 ms (1.04×) | 272 ms | 280 ms (1.03×) |
-| Cur | 9.38 ms | 9.41 ms (1.00×) | | | | |
-| Dds | 125 µs | 114 µs (0.91×) | 2.29 ms | 2.40 ms (1.05×) | 44.0 ms | 39.9 ms (0.91×) |
-| Dng | 2.71 ms | 2.75 ms (1.02×) | 42.5 ms | 43.1 ms (1.01×) | 669 ms | 675 ms (1.01×) |
-| Dpx | 414 µs | 392 µs (0.95×) | 5.99 ms | 6.53 ms (1.09×) | 101 ms | 105 ms (1.05×) |
-| Gif | 3.21 ms | 3.29 ms (1.02×) | 19.8 ms | 20.8 ms (1.05×) | 254 ms | 267 ms (1.05×) |
-| Heic | 131 ms | 131 ms (1.00×) | 2.09 s | 2.08 s (1.00×) | 32.3 s | 32.4 s (1.00×) |
-| Ico | 9.35 ms | 9.41 ms (1.01×) | | | | |
-| Jpeg | 201 µs | 267 µs (1.33×) | 2.05 ms | 2.12 ms (1.03×) | 36.0 ms | 33.8 ms (0.94×) |
-| Jpeg2000 | 1.96 ms | 2.11 ms (1.08×) | 23.8 ms | 23.4 ms (0.98×) | 366 ms | 355 ms (0.97×) |
-| JpegXl | 111 ms | 111 ms (1.00×) | 134 ms | 135 ms (1.01×) | 988 ms | 943 ms (0.95×) |
-| Ktx2 | 135 µs | 116 µs (0.86×) | 2.31 ms | 2.54 ms (1.10×) | 40.7 ms | 39.7 ms (0.98×) |
-| OpenExr | 2.48 ms | 2.46 ms (0.99×) | 48.8 ms | 46.3 ms (0.95×) | 632 ms | 642 ms (1.02×) |
-| Png | 9.38 ms | 9.47 ms (1.01×) | 145 ms | 146 ms (1.01×) | 2.06 s | 2.07 s (1.00×) |
-| Pnm | 64.6 µs | 83.5 µs (1.29×) | 1.55 ms | 1.33 ms (0.86×) | 24.0 ms | 17.0 ms (0.71×) |
-| Psd | 1.21 ms | 1.23 ms (1.02×) | 17.7 ms | 18.6 ms (1.05×) | 281 ms | 292 ms (1.04×) |
-| Qoi | 427 µs | 451 µs (1.06×) | 7.43 ms | 7.78 ms (1.05×) | 126 ms | 134 ms (1.06×) |
-| Radiance | 1.53 ms | 1.74 ms (1.14×) | 24.5 ms | 28.4 ms (1.16×) | 387 ms | 449 ms (1.16×) |
-| Tga | 59.7 µs | 73.1 µs (1.22×) | 1.17 ms | 1.31 ms (1.13×) | 22.1 ms | 18.2 ms (0.83×) |
-| Tiff | 1.45 ms | 1.51 ms (1.04×) | 10.9 ms | 10.5 ms (0.96×) | 138 ms | 152 ms (1.10×) |
-| WebP | 55.7 ms | 56.1 ms (1.01×) | 393 ms | 391 ms (0.99×) | 5.05 s | 5.06 s (1.00×) |
+| Format | 256² library | 256² codec | 256² file | 1024² library | 1024² codec | 1024² file | 4096² library | 4096² codec | 4096² file |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ani | 9.45 ms | 9.62 ms (1.02×) | 72.5 KB | | | | | | |
+| Avif | 267 ms | 268 ms (1.00×) | 68.2 KB | 3.71 s | 3.71 s (1.00×) | 933 KB | 30.1 s | 29.9 s (0.99×) | 13.4 MB |
+| Bmp | 66.0 µs | 97.1 µs (1.47×) | 256 KB | 1.17 ms | 1.31 ms (1.12×) | 4.00 MB | 20.6 ms | 17.6 ms (0.85×) | 64.0 MB |
+| Cineon | 1.12 ms | 1.07 ms (0.95×) | 258 KB | 16.9 ms | 17.6 ms (1.04×) | 4.00 MB | 272 ms | 280 ms (1.03×) | 64.0 MB |
+| Cur | 9.38 ms | 9.41 ms (1.00×) | 72.4 KB | | | | | | |
+| Dds | 125 µs | 114 µs (0.91×) | 256 KB | 2.29 ms | 2.40 ms (1.05×) | 4.00 MB | 44.0 ms | 39.9 ms (0.91×) | 64.0 MB |
+| Dng | 2.71 ms | 2.75 ms (1.02×) | 98.5 KB | 42.5 ms | 43.1 ms (1.01×) | 1.51 MB | 669 ms | 675 ms (1.01×) | 24.1 MB |
+| Dpx | 414 µs | 392 µs (0.95×) | 200 KB | 5.99 ms | 6.53 ms (1.09×) | 3.01 MB | 101 ms | 105 ms (1.05×) | 48.0 MB |
+| Gif | 3.21 ms | 3.29 ms (1.02×) | 27.5 KB | 19.8 ms | 20.8 ms (1.05×) | 232 KB | 254 ms | 267 ms (1.05×) | 4.37 MB |
+| Heic | 131 ms | 131 ms (1.00×) | 89.4 KB | 2.09 s | 2.08 s (1.00×) | 1.36 MB | 32.3 s | 32.4 s (1.00×) | 21.6 MB |
+| Ico | 9.35 ms | 9.41 ms (1.01×) | 72.4 KB | | | | | | |
+| Jpeg | 201 µs | 267 µs (1.33×) | 6.95 KB | 2.05 ms | 2.12 ms (1.03×) | 88.0 KB | 36.0 ms | 33.8 ms (0.94×) | 1.27 MB |
+| Jpeg2000 | 1.96 ms | 2.11 ms (1.08×) | 41.5 KB | 23.8 ms | 23.4 ms (0.98×) | 598 KB | 366 ms | 355 ms (0.97×) | 8.37 MB |
+| JpegXl | 111 ms | 111 ms (1.00×) | 27.6 KB | 134 ms | 135 ms (1.01×) | 428 KB | 988 ms | 943 ms (0.95×) | 6.57 MB |
+| Ktx2 | 135 µs | 116 µs (0.86×) | 256 KB | 2.31 ms | 2.54 ms (1.10×) | 4.00 MB | 40.7 ms | 39.7 ms (0.98×) | 64.0 MB |
+| OpenExr | 2.48 ms | 2.46 ms (0.99×) | 339 KB | 48.8 ms | 46.3 ms (0.95×) | 4.53 MB | 632 ms | 642 ms (1.02×) | 66.4 MB |
+| Png | 9.38 ms | 9.47 ms (1.01×) | 72.4 KB | 145 ms | 146 ms (1.01×) | 0.98 MB | 2.06 s | 2.07 s (1.00×) | 12.9 MB |
+| Pnm | 64.6 µs | 83.5 µs (1.29×) | 256 KB | 1.55 ms | 1.33 ms (0.86×) | 4.00 MB | 24.0 ms | 17.0 ms (0.71×) | 64.0 MB |
+| Psd | 1.21 ms | 1.23 ms (1.02×) | 194 KB | 17.7 ms | 18.6 ms (1.05×) | 3.01 MB | 281 ms | 292 ms (1.04×) | 48.1 MB |
+| Qoi | 427 µs | 451 µs (1.06×) | 108 KB | 7.43 ms | 7.78 ms (1.05×) | 1.56 MB | 126 ms | 134 ms (1.06×) | 21.3 MB |
+| Radiance | 1.53 ms | 1.74 ms (1.14×) | 199 KB | 24.5 ms | 28.4 ms (1.16×) | 3.08 MB | 387 ms | 449 ms (1.16×) | 49.3 MB |
+| Tga | 59.7 µs | 73.1 µs (1.22×) | 256 KB | 1.17 ms | 1.31 ms (1.13×) | 4.00 MB | 22.1 ms | 18.2 ms (0.83×) | 64.0 MB |
+| Tiff | 1.45 ms | 1.51 ms (1.04×) | 166 KB | 10.9 ms | 10.5 ms (0.96×) | 1.95 MB | 138 ms | 152 ms (1.10×) | 25.6 MB |
+| WebP | 55.7 ms | 56.1 ms (1.01×) | 43.5 KB | 393 ms | 391 ms (0.99×) | 604 KB | 5.05 s | 5.06 s (1.00×) | 7.71 MB |
+
+The column *file* is the size of the encoded file. The library and the codec write files of the same size, in all
+78 cases. The encoders take the first pixel format of their list here, which for BMP has an alpha channel: its files
+are a third larger than the 24-bit ones of the table [against Windows](#against-the-codecs-of-windows). The sizes
+were measured in a run of their own, 1 KB being 1024 bytes.
 
 #### Managed memory
 
