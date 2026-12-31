@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # Builds everything, runs the tests with the JIT, then publishes the codec with native AOT and runs the same tests
+  # against the native DLL. The tests are published self-contained, so no shared runtime of the architecture is needed.
+  test:
+    name: Test ${{ matrix.arch }} ${{ matrix.flavor }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86, arm64]
+        flavor: [heic, noheic]
+        include:
+          - os: windows-latest
+          - arch: arm64
+            os: windows-11-arm
+    env:
+      NO_HEIC: ${{ matrix.flavor == 'noheic' && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Build the solution
+        if: matrix.arch == 'x64'
+        run: dotnet build src/WicCodecsSharp.slnx -c Release -p:NoHeicSupport=${{ env.NO_HEIC }}
+
+      - name: Check that the README matches the format table
+        if: matrix.arch == 'x64' && matrix.flavor == 'heic'
+        run: dotnet run --project src/WicCodecsSharp.RegGen -c Release -- check README.md
+
+      - name: Publish the tests
+        run: >
+          dotnet publish src/WicCodecsSharp.Tests/WicCodecsSharp.Tests.csproj -c Release -r win-${{ matrix.arch }}
+          --self-contained -p:NoHeicSupport=${{ env.NO_HEIC }} -o artifacts/tests
+
+      - name: Test (JIT)
+        run: ./artifacts/tests/WicCodecsSharp.Tests.exe
+
+      - name: Publish the codec (native AOT)
+        run: >
+          dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-${{ matrix.arch }}
+          -p:NoHeicSupport=${{ env.NO_HEIC }} -o artifacts/native
+
+      - name: Test (native AOT)
+        run: ./artifacts/tests/WicCodecsSharp.Tests.exe
+        env:
+          WICCODECSSHARP_NATIVE_DLL: ${{ github.workspace }}\artifacts\native\WicCodecsSharp.dll
+
+      - name: Upload the codec
+        uses: actions/upload-artifact@v4
+        with:
+          name: codec-${{ matrix.flavor }}-${{ matrix.arch }}
+          path: artifacts/native/WicCodecsSharp.dll
+          if-no-files-found: error
+
+  # Builds the installers. WiX Toolset 7 only builds once its licence, the Open Source Maintenance Fee EULA
+  # (https://docs.firegiant.com/wix/osmf/), is accepted. Nobody accepts it for the owner of the repository: set the
+  # repository variable WIX_ACCEPT_EULA to "wix7" to state that you do. Without it this job only publishes the DLLs.
+  installer:
+    name: Installer ${{ matrix.arch }} ${{ matrix.flavor }}
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86, arm64]
+        flavor: [heic, noheic]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $options = @{ Architecture = '${{ matrix.arch }}' }
+          if ('${{ matrix.flavor }}' -eq 'noheic') { $options.NoHeic = $true }
+          if ('${{ vars.WIX_ACCEPT_EULA }}' -eq 'wix7') {
+            $options.AcceptWixEula = $true
+          } else {
+            $options.SkipInstaller = $true
+            Write-Host '::notice::The installer was not built: the repository variable WIX_ACCEPT_EULA is not set to wix7.'
+          }
+          ./build.ps1 @options
+
+      - name: Upload the installer
+        if: vars.WIX_ACCEPT_EULA == 'wix7'
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.flavor }}-${{ matrix.arch }}
+          path: artifacts/${{ matrix.flavor }}/msi/*.msi
+          if-no-files-found: error

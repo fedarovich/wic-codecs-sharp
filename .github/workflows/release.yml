@@ -1,0 +1,76 @@
+name: Release
+
+# Builds the six installers (x86, x64 and arm64, with and without HEIC) for a tag "v<version>" and attaches them to a
+# GitHub release. The installers are not signed: sign the MSI files in the "Build" step if you have a certificate.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build:
+    name: Installer ${{ matrix.arch }} ${{ matrix.flavor }}
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        arch: [x64, x86, arm64]
+        flavor: [heic, noheic]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      # WiX Toolset 7 only builds once its licence, the Open Source Maintenance Fee EULA
+      # (https://docs.firegiant.com/wix/osmf/), is accepted: the repository variable WIX_ACCEPT_EULA says that you do.
+      - name: Check the WiX licence
+        if: vars.WIX_ACCEPT_EULA != 'wix7'
+        shell: pwsh
+        run: |
+          Write-Host '::error::Set the repository variable WIX_ACCEPT_EULA to wix7 to accept the WiX Toolset 7 licence (https://docs.firegiant.com/wix/osmf/).'
+          exit 1
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $options = @{ Architecture = '${{ matrix.arch }}'; Version = $version; AcceptWixEula = $true }
+          if ('${{ matrix.flavor }}' -eq 'noheic') { $options.NoHeic = $true }
+          ./build.ps1 @options
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.flavor }}-${{ matrix.arch }}
+          path: artifacts/${{ matrix.flavor }}/msi/*.msi
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: msi
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd msi
+          sha256sum *.msi > SHA256SUMS.txt
+          gh release create "$TAG" *.msi SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
