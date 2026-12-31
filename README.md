@@ -177,6 +177,9 @@ The loader takes the build for AVX2 when the processor has every one of these in
 registers they use; otherwise, and when that file is missing, it takes the other. The environment variable
 `WICCODECSSHARP_NO_AVX2=1` makes it take the build for every processor, to compare the two or to rule one out.
 
+Each of the two codecs is about 12 MB, and half a megabyte less without HEIC; the x86 and the ARM64 codec are about
+11 MB.
+
 What the build for AVX2 gains, on one thread at 1024² on the machine of the
 [benchmark results](#benchmark-results): JPEG encodes in 27 percent less time and decodes in 19 percent less; BMP
 and TGA decode in 19 percent less; DNG, HEIC and JPEG 2000 gain 9 to 15 percent; decoding AVIF, WebP, OpenEXR and
@@ -711,7 +714,8 @@ dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -o
 **Without HEIC.** Define the preprocessor symbol `NO_HEIC_SUPPORT` in the project settings (`DefineConstants`), or pass
 `-p:NoHeicSupport=true`, which defines it. The HEIC codec is then not compiled, and the HEVC decoder and encoder of the
 imaging library are left out of the DLL: the decoder through the feature switch of the library, the encoder through
-`src/WicCodecsSharp/NoHeic.Substitutions.xml`. The publish fails if the native binary still contains either.
+`src/WicCodecsSharp/NoHeic.Substitutions.xml`. The publish fails if the native binary still contains either, which
+it reads from the map file the compiler writes for this build (`obj/.../native/WicCodecsSharp.map.xml`).
 
 **For processors with AVX2.** `build.ps1` publishes the x64 codec a second time with
 `-p:IlcInstructionSet=x86-64-v3` and builds the [loader](#processors-with-avx2) with the C compiler of Visual Studio.
@@ -723,6 +727,23 @@ dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -p
 
 ```powershell
 ./src/WicCodecsSharp.Loader/build-loader.ps1 -OutputDirectory artifacts/loader -Codec artifacts/dll/WicCodecsSharp.dll -Avx2Codec artifacts/dll-avx2/WicCodecsSharp.dll
+```
+
+**Size.** The DLL is compiled for speed (`OptimizationPreference=Speed`), and three quarters of its code are the
+decoders and encoders of the imaging library. What does not cost speed is left out: culture data
+(`InvariantGlobalization`), the texts of framework exceptions, `EventSource`, the method names for stack traces
+(`StackTraceSupport=false`: a failure is [logged](#logging) with its type and message, never with a stack trace)
+and the vectorized sort of the garbage collector, which only pays on heaps with very many objects. The last two
+make the DLL 5 percent smaller. Storing the data that holds addresses in compressed form (`IlcDehydrate`) would save
+another 0.8 MB, but every process that loads the codec would unpack it: 1.3 ms more until the first decoder exists
+(3.6 ms instead of 2.3) and 1 MB more memory of its own, so it is not used.
+
+To see what the DLL consists of, let the compiler write its statistics next to the object file
+(`obj/Release/net11.0-windows/win-x64/native/`): `WicCodecsSharp.mstat`, which
+[Sizoscope](https://github.com/MichalStrehovsky/sizoscope) opens, and `WicCodecsSharp.map.xml`.
+
+```powershell
+dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -p:IlcGenerateMstatFile=true -p:IlcGenerateMapFile=true -o artifacts/dll
 ```
 
 The repository:

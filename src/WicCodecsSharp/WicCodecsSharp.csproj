@@ -21,6 +21,8 @@
     <OptimizationPreference>Speed</OptimizationPreference>
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <DebuggerSupport>false</DebuggerSupport>
+    <!-- No method names for stack traces: failures are logged with their type and message, never with a stack trace. -->
+    <StackTraceSupport>false</StackTraceSupport>
     <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
     <!-- Concurrent (background) GC adds a thread per host process; a codec is better served by the lean workstation GC. -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
@@ -54,12 +56,39 @@
   </Target>
 
   <!--
-    A build without HEIC must not contain HEVC coding. The native binary names the classes it contains, so the names of
-    the decoder, the encoder and the entropy coders of the library are looked for in it.
+    OptimizationPreference=Speed links the vectorized sort of the garbage collector (x64 and ARM64), which shortens
+    collections of heaps with very many objects. The codecs keep pixels outside the garbage-collected heap and
+    allocate few objects, so the DLL is linked without it. The build targets of the compiler have no switch for this
+    under Speed: the name of the library is replaced before they list the libraries to link, and the build fails if
+    that no longer works.
   -->
+  <Target Name="LinkWithoutGcVectorSort" BeforeTargets="SetupOSSpecificProps">
+    <PropertyGroup>
+      <VxSortSupportName>Runtime.VxsortDisabled</VxSortSupportName>
+    </PropertyGroup>
+  </Target>
+
+  <Target Name="VerifyNoGcVectorSort" AfterTargets="SetupOSSpecificProps">
+    <Error Condition="$([System.String]::Copy('@(NativeLibrary)').Contains('VxsortEnabled'))"
+           Text="The vectorized sort of the garbage collector is still linked. The build targets of the native AOT compiler probably changed: update the target LinkWithoutGcVectorSort." />
+  </Target>
+
+  <!--
+    A build without HEIC must not contain HEVC coding. The compiler lists everything it puts into the native binary in
+    a map file, so the names of the decoder, the encoder and the entropy coders of the library are looked for in it.
+  -->
+  <PropertyGroup Condition="'$(NoHeicSupport)' == 'true'">
+    <IlcGenerateMapFile>true</IlcGenerateMapFile>
+  </PropertyGroup>
+
   <Target Name="VerifyNoHevcCoding" AfterTargets="LinkNative" Condition="'$(NoHeicSupport)' == 'true'">
-    <Error Condition="$([System.IO.File]::ReadAllText('$(NativeBinary)').Contains('HevcDecoder')) Or $([System.IO.File]::ReadAllText('$(NativeBinary)').Contains('HevcEncoder')) Or $([System.IO.File]::ReadAllText('$(NativeBinary)').Contains('HevcCabac'))"
-           Text="The build without HEIC contains HEVC coding ($(NativeBinary)). Meziantou.Framework.Imaging probably changed: update NoHeic.Substitutions.xml and the decoder list in Directory.Build.props." />
+    <PropertyGroup>
+      <_IlcMapFile>$(NativeIntermediateOutputPath)$(TargetName).map.xml</_IlcMapFile>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_IlcMapFile)')"
+           Text="The map file of the native AOT compiler is missing ($(_IlcMapFile)), so the build without HEIC cannot be checked for HEVC coding." />
+    <Error Condition="$([System.IO.File]::ReadAllText('$(_IlcMapFile)').Contains('HevcDecoder')) Or $([System.IO.File]::ReadAllText('$(_IlcMapFile)').Contains('HevcEncoder')) Or $([System.IO.File]::ReadAllText('$(_IlcMapFile)').Contains('HevcCabac'))"
+           Text="The build without HEIC contains HEVC coding ($(NativeBinary), see $(_IlcMapFile)). Meziantou.Framework.Imaging probably changed: update NoHeic.Substitutions.xml and the decoder list in Directory.Build.props." />
   </Target>
 
 </Project>
