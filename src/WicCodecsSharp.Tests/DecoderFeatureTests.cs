@@ -167,6 +167,21 @@ public class DecoderFeatureTests
 
     [Test]
     [Arguments("Jpeg")]
+    [Arguments("Qoi")]
+    public async Task Frame_without_metadata_gives_a_query_reader_that_finds_nothing(string key)
+    {
+        var format = Samples.Format(key);
+        var data = Samples.EncodeSample(format);
+
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+        var hresult = Com.HResultOf(() => QueryUInt16(frame, "/app1/ifd/{ushort=274}"));
+
+        await Assert.That(hresult).IsEqualTo(unchecked((int)0x88982F40));
+    }
+
+    [Test]
+    [Arguments("Jpeg")]
     [Arguments("Png")]
     [Arguments("JpegXl")]
     public async Task Exif_and_xmp_are_readable_with_the_metadata_query_language_of_wic(string key)
