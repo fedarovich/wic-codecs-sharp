@@ -62,6 +62,17 @@ internal sealed unsafe partial class CodecEventSource
         }
     }
 
+    /// <summary>WIC asked a decoder whether it can decode a stream, while choosing a decoder for it.</summary>
+    /// <param name="format">The image format.</param>
+    /// <param name="capability">The capabilities answered; 0 when the stream is not an image of the format.</param>
+    public void CapabilityQueried(string format, uint capability)
+    {
+        if (IsEnabled(LevelVerbose))
+        {
+            Write(LevelVerbose, $"{format} decoder asked for its capability: 0x{capability:X}");
+        }
+    }
+
     /// <summary>A decoder read the header of an image.</summary>
     /// <param name="format">The image format.</param>
     /// <param name="width">The width of the first frame, in pixels.</param>

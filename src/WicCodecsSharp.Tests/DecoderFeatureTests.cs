@@ -261,7 +261,8 @@ public class DecoderFeatureTests
         var (own, ownPosition) = QueryCapability(pngDecoder, seekTo: 5);
         var (other, otherPosition) = QueryCapability(jpegDecoder, seekTo: 7);
 
-        await Assert.That(own).IsEqualTo(2u);
+        // CanDecodeAllImages | CanEnumerateMetadata: not less than the decoders of Windows answer
+        await Assert.That(own).IsEqualTo(0xAu);
         await Assert.That(ownPosition).IsEqualTo(5L);
         await Assert.That(other).IsEqualTo(0u);
         await Assert.That(otherPosition).IsEqualTo(7L);

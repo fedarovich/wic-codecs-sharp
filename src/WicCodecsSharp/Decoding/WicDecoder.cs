@@ -15,6 +15,7 @@ namespace WicCodecsSharp.Decoding;
 internal sealed unsafe partial class WicDecoder : IWICBitmapDecoder, IComExposedObject
 {
     private const uint CapabilityCanDecodeAllImages = 0x2;
+    private const uint CapabilityCanEnumerateMetadata = 0x8;
     private const int StreamBufferSize = 64 * 1024;
 
     private static readonly VtableSet s_vtables = VtableSet.Create(new ComInterfaceDefinition(WicGuids.IID_IWICBitmapDecoder, typeof(IWICBitmapDecoder), 14));
@@ -50,7 +51,10 @@ internal sealed unsafe partial class WicDecoder : IWICBitmapDecoder, IComExposed
         {
             if (FrameSource.Identify(input, ImageIdentifyMode.Header).Format == _format.Format)
             {
-                *capability = CapabilityCanDecodeAllImages;
+                // When several decoders match a file, WIC asks each and keeps the one that answers the most. The
+                // frames enumerate their metadata blocks, so that is declared too. Answering less than the PNG
+                // decoder of Windows was observed to make WIC fail to open PNG files altogether (Windows 11).
+                *capability = CapabilityCanDecodeAllImages | CapabilityCanEnumerateMetadata;
             }
         }
         catch (Exception e) when (e is ImageException or IOException or NotSupportedException)
@@ -61,6 +65,8 @@ internal sealed unsafe partial class WicDecoder : IWICBitmapDecoder, IComExposed
         {
             input.Position = position;
         }
+
+        CodecEventSource.Log.CapabilityQueried(_format.Key, *capability);
     }
 
     /// <inheritdoc />
