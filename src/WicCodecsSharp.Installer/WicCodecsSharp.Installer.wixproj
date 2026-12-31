@@ -1,0 +1,44 @@
+<Project Sdk="WixToolset.Sdk/7.0.1">
+
+  <!--
+    The installer of the codecs. Build it with build.ps1, which publishes the codec DLLs and generates Formats.g.wxs
+    first. Properties:
+
+      Platform            x86, x64 or arm64 (pass it as -p:Platform)
+      NoHeicSupport       true for the flavor without HEIC
+      CodecBinRoot        the directory with the published DLLs: <arch>\WicCodecsSharp.dll, arm64x\WicCodecsSharp.dll
+      GeneratedWxs        the output of "WicCodecsSharp.RegGen wxs"
+      AcceptEula          WiX 7 only builds once its licence (the Open Source Maintenance Fee EULA) is accepted:
+                          https://docs.firegiant.com/wix/osmf/. This project does not accept it for you. Accept it once
+                          for your user account ("wix eula accept wix7"), or pass -p:AcceptEula=wix7.
+  -->
+  <PropertyGroup>
+    <InstallerPlatform Condition="'$(InstallerPlatform)' == '' and ('$(Platform)' == 'x86' or '$(Platform)' == 'x64' or '$(Platform)' == 'arm64')">$(Platform)</InstallerPlatform>
+    <InstallerPlatform Condition="'$(InstallerPlatform)' == ''">x64</InstallerPlatform>
+    <NoHeicSupport Condition="'$(NoHeicSupport)' == ''">false</NoHeicSupport>
+    <ProductVersion Condition="'$(Version)' != ''">$(Version)</ProductVersion>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">$(VersionPrefix)</ProductVersion>
+    <Flavor Condition="'$(NoHeicSupport)' == 'true'">noheic</Flavor>
+    <Flavor Condition="'$(Flavor)' == ''">heic</Flavor>
+    <CodecBinRoot Condition="'$(CodecBinRoot)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\$(Flavor)\bin</CodecBinRoot>
+    <GeneratedWxs Condition="'$(GeneratedWxs)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\$(Flavor)\generated\Formats.g.wxs</GeneratedWxs>
+    <OutputName Condition="'$(NoHeicSupport)' == 'true'">WicCodecsSharp-NoHeic-$(ProductVersion)-$(InstallerPlatform)</OutputName>
+    <OutputName Condition="'$(NoHeicSupport)' != 'true'">WicCodecsSharp-$(ProductVersion)-$(InstallerPlatform)</OutputName>
+    <DefineConstants>ProductVersion=$(ProductVersion);CodecBinRoot=$(CodecBinRoot);NoHeic=$(NoHeicSupport)</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- ICE61 warns that a package may replace its own version: wanted, so that the two flavors replace each other -->
+    <SuppressIces>ICE61</SuppressIces>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Package.wxs" />
+    <Compile Include="$(GeneratedWxs)" Link="Formats.g.wxs" />
+    <PackageReference Include="WixToolset.UI.wixext" />
+  </ItemGroup>
+
+  <Target Name="CheckInstallerInputs" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(GeneratedWxs)')" Text="$(GeneratedWxs) does not exist: run build.ps1, or WicCodecsSharp.RegGen wxs." />
+    <Error Condition="!Exists('$(CodecBinRoot)\x86\WicCodecsSharp.dll')" Text="The published codec DLLs were not found under $(CodecBinRoot): run build.ps1." />
+  </Target>
+
+</Project>
