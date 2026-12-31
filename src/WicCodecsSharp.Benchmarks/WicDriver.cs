@@ -124,9 +124,20 @@ internal static unsafe class WicDriver
     /// <param name="pixels">The pixels.</param>
     /// <param name="stride">The distance between rows of <paramref name="pixels"/>.</param>
     /// <returns>The size of the file.</returns>
-    public static long Encode(nint encoderPointer, int width, int height, Guid pixelFormat, byte* pixels, nuint stride)
+    public static long Encode(nint encoderPointer, int width, int height, Guid pixelFormat, byte* pixels, nuint stride) =>
+        Encode(encoderPointer, ComRuntime.CreateMemoryStream([]), width, height, pixelFormat, pixels, stride);
+
+    /// <summary>Encodes one frame to a stream as an application does and releases the encoder and the stream.</summary>
+    /// <param name="encoderPointer">An IWICBitmapEncoder; the call consumes the reference.</param>
+    /// <param name="stream">The IStream that receives the file; the call consumes the reference.</param>
+    /// <param name="width">The width of the frame.</param>
+    /// <param name="height">The height of the frame.</param>
+    /// <param name="pixelFormat">The pixel format of <paramref name="pixels"/>, which the encoder must accept.</param>
+    /// <param name="pixels">The pixels.</param>
+    /// <param name="stride">The distance between rows of <paramref name="pixels"/>.</param>
+    /// <returns>The size of the file.</returns>
+    public static long Encode(nint encoderPointer, nint stream, int width, int height, Guid pixelFormat, byte* pixels, nuint stride)
     {
-        var stream = ComRuntime.CreateMemoryStream([]);
         var encoder = ComRuntime.Attach<IWICBitmapEncoder>(encoderPointer);
         try
         {
