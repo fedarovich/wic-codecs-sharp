@@ -685,9 +685,16 @@ dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *Inbox
 
 ## Memory and limits
 
-- Decoded frames and the pixels handed to an encoder live in native memory, outside the garbage-collected heap, and
-  are freed when the frame is released. A frame is decoded when its pixels are first asked for, not when the file is
-  opened: opening a file only reads its header.
+- A frame is decoded when its pixels are first asked for, not when the file is opened: opening a file only reads its
+  header.
+- A caller that asks for a whole frame in one `CopyPixels` call gets it decoded straight into its own buffer, and the
+  frame keeps no pixels. A caller that comes back for the frame, or that copies it in bands, has it decoded once into
+  native memory, outside the garbage-collected heap; that memory serves every later call and is freed when the frame
+  is released.
+- TIFF, ICO, CUR, DDS, KTX 2.0, Netpbm, ANI and DNG files can hold several images, or are only read whole: the
+  imaging library decodes them into memory of its own, on the garbage-collected heap, and the pixels are copied from
+  there.
+- The pixels handed to an encoder live in native memory until the frame is written.
 - Streams of the host are read and written through a 64 KB native buffer.
 - The imaging library works with pooled buffers. The pool keeps at most 16 MB and is emptied ten seconds after the
   last codec object is released.

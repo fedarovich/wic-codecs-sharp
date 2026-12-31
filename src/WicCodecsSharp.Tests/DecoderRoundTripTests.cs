@@ -131,6 +131,114 @@ public class DecoderRoundTripTests
     }
 
     [Test]
+    [Arguments("Bmp")]
+    [Arguments("Tga")]
+    [Arguments("Png")]
+    [Arguments("Jpeg")]
+    [Arguments("Gif")]
+    [Arguments("Qoi")]
+    [Arguments("Tiff")]
+    [Arguments("Dds")]
+    public async Task Whole_frame_is_the_same_however_often_and_in_whatever_pieces_it_is_copied(string key)
+    {
+        var format = Samples.Format(key);
+        var data = Samples.EncodeSample(format, 40, 30);
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+
+        // The first whole copy is decoded straight into the buffer of the caller where the format allows it; what
+        // follows comes from memory the frame keeps
+        var first = frame.Read();
+        var second = frame.Read();
+        var bands = new byte[first.Pixels.Length];
+        for (var y = 0; y < 30; y += 10)
+        {
+            frame.Read(new WICRect { X = 0, Y = y, Width = 40, Height = 10 }, first.Stride).CopyTo(bands, y * first.Stride);
+        }
+
+        var expected = Samples.ReferenceDecode(data, first.Format);
+        await Assert.That(first.Pixels.AsSpan().SequenceEqual(expected.Pixels)).IsTrue();
+        await Assert.That(second.Pixels.AsSpan().SequenceEqual(first.Pixels)).IsTrue();
+        await Assert.That(bands.AsSpan().SequenceEqual(first.Pixels)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("Bmp")]
+    [Arguments("Png")]
+    [Arguments("Dds")]
+    public async Task Whole_frame_copied_with_a_wider_stride_leaves_the_padding_alone(string key)
+    {
+        const int Padding = 12;
+        var format = Samples.Format(key);
+        var data = Samples.EncodeSample(format, 40, 30);
+        PixelBuffer expected;
+        using (var reference = TestDecoder.Open(format, data))
+        using (var frame = reference.GetFrame(0))
+        {
+            expected = frame.Read();
+        }
+
+        using var decoder = TestDecoder.Open(format, data);
+        using var padded = decoder.GetFrame(0);
+        var stride = expected.Stride + Padding;
+        var pixels = new byte[stride * 30];
+        pixels.AsSpan().Fill(0xCD);
+        var hresult = CopyWhole(padded, pixels, stride, withRectangle: true);
+
+        var rowsMatch = true;
+        var paddingUntouched = true;
+        for (var y = 0; y < 30; y++)
+        {
+            rowsMatch &= pixels.AsSpan(y * stride, expected.Stride).SequenceEqual(expected.Pixels.AsSpan(y * expected.Stride, expected.Stride));
+            paddingUntouched &= !pixels.AsSpan((y * stride) + expected.Stride, Padding).ContainsAnyExcept((byte)0xCD);
+        }
+
+        await Assert.That(hresult).IsEqualTo(0);
+        await Assert.That(rowsMatch).IsTrue();
+        await Assert.That(paddingUntouched).IsTrue();
+    }
+
+    [Test]
+    public async Task Whole_frame_is_not_written_to_a_buffer_that_is_too_small()
+    {
+        var format = Samples.Format("Bmp");
+        var data = Samples.EncodeSample(format, 40, 30);
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+        var stride = frame.Size.Width * PixelFormats.GetBytesPerPixel(frame.PixelFormat);
+        var small = new byte[(stride * 30) - 1];
+        var narrow = new byte[(stride - 1) * 30];
+
+        var tooSmall = CopyWhole(frame, small, stride, withRectangle: false);
+        var tooNarrow = CopyWhole(frame, narrow, stride - 1, withRectangle: false);
+        var afterwards = frame.Read();
+
+        await Assert.That(tooSmall).IsEqualTo(HResults.WINCODEC_ERR_INSUFFICIENTBUFFER);
+        await Assert.That(tooNarrow).IsEqualTo(HResults.WINCODEC_ERR_INVALIDPARAMETER);
+        await Assert.That(small.AsSpan().ContainsAnyExcept((byte)0)).IsFalse();
+        await Assert.That(afterwards.Pixels.AsSpan().SequenceEqual(Samples.ReferenceDecode(data, afterwards.Format).Pixels)).IsTrue();
+    }
+
+    [Test]
+    public async Task Scaled_frame_is_the_same_copied_whole_or_in_bands()
+    {
+        var format = Samples.Format("Jpeg");
+        var data = Samples.EncodeSample(format, 640, 480);
+        using var decoder = TestDecoder.Open(format, data);
+        using var whole = decoder.GetFrame(0);
+        using var banded = decoder.GetFrame(0);
+
+        // Whole: straight into the buffer of the caller, then from memory the frame keeps. In bands: always from memory
+        var first = ReadScaled(whole, 100, 100, bands: 1);
+        var second = ReadScaled(whole, 100, 100, bands: 1);
+        var inBands = ReadScaled(banded, 100, 100, bands: 3);
+
+        await Assert.That((first.Width, first.Height)).IsEqualTo((160, 120));
+        await Assert.That(second.Pixels.AsSpan().SequenceEqual(first.Pixels)).IsTrue();
+        await Assert.That(inBands.Pixels.AsSpan().SequenceEqual(first.Pixels)).IsTrue();
+    }
+
+    [Test]
     public async Task Wic_converts_a_frame_of_the_decoder()
     {
         var format = Samples.Format("Qoi");
@@ -224,6 +332,20 @@ public class DecoderRoundTripTests
         {
             await Assert.That(after - before).IsLessThan(Width * Height);
         }
+    }
+
+    // Asks for the whole frame, with or without naming its rectangle, and returns the HRESULT
+    private static unsafe int CopyWhole(TestFrame frame, byte[] pixels, int stride, bool withRectangle)
+    {
+        var (width, height) = frame.Size;
+        return Com.HResultOf(() =>
+        {
+            var rect = new WICRect { X = 0, Y = 0, Width = width, Height = height };
+            fixed (byte* buffer = pixels)
+            {
+                frame.Frame.CopyPixels(withRectangle ? &rect : null, (uint)stride, (uint)pixels.Length, buffer);
+            }
+        });
     }
 
     private static unsafe nint Convert(nint source, Guid pixelFormat)

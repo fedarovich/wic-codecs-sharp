@@ -105,6 +105,18 @@ internal abstract class FrameSource : IDisposable
     public virtual FramePixels DecodeScaled(int index, int width, int height) =>
         throw new WicException(HResults.WINCODEC_ERR_UNSUPPORTEDOPERATION, "The format does not decode at a reduced size.");
 
+    /// <summary>
+    /// Decodes a frame straight into memory of the caller, at its full size or at a size returned by
+    /// <see cref="GetClosestSize"/>, where the source can: no memory is allocated for the frame and nothing is kept.
+    /// </summary>
+    /// <param name="index">The index of the frame.</param>
+    /// <param name="width">The width to decode at.</param>
+    /// <param name="height">The height to decode at.</param>
+    /// <param name="destination">The first byte of the first row.</param>
+    /// <param name="stride">The distance between rows, in bytes; at least a row of pixels.</param>
+    /// <returns><see langword="false"/> when the source only decodes into memory of its own; nothing was written then.</returns>
+    public virtual unsafe bool TryDecodeInto(int index, int width, int height, byte* destination, int stride) => false;
+
     /// <inheritdoc />
     public abstract void Dispose();
 
@@ -198,27 +210,37 @@ internal sealed class SequentialFrameSource : FrameSource
         var pixels = NativeFramePixels.Allocate(_description.PixelFormat, _description.Width, _description.Height);
         try
         {
-            if (_reader is null || _reader.FramesRead > index)
-            {
-                CloseReader();
-                _reader = OpenReader(targetSize: null);
-            }
-
-            ReadUpTo(_reader, index, pixels);
-            if (_reader.FramesRead >= _frameCount)
-            {
-                // Nothing left to read: give back the working memory of the reader now
-                CloseReader();
-            }
-
+            ReadFull(index, pixels.Image);
             return pixels;
         }
         catch
         {
             pixels.Dispose();
-            CloseReader();
             throw;
         }
+    }
+
+    /// <inheritdoc />
+    public override unsafe bool TryDecodeInto(int index, int width, int height, byte* destination, int stride)
+    {
+        var fullSize = width == _description.Width && height == _description.Height;
+        if (!fullSize && !SupportsScaling)
+        {
+            return false;
+        }
+
+        // The library sees the memory of the caller as an image and writes the frame into it
+        using var target = Image.WrapMemory(_description.PixelFormat, destination, width, height, stride, release: null, CodecConfiguration.Default);
+        if (fullSize)
+        {
+            ReadFull(index, target);
+        }
+        else
+        {
+            ReadScaled(index, width, height, target);
+        }
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -255,17 +277,10 @@ internal sealed class SequentialFrameSource : FrameSource
             return base.DecodeScaled(index, width, height);
         }
 
-        CloseReader();
-        using var reader = OpenReader(new Size(width, height));
-        if (reader.Info.Width != width || reader.Info.Height != height)
-        {
-            throw new WicException(HResults.WINCODEC_ERR_INVALIDPARAMETER, $"The frame does not decode at {width}x{height}; ask GetClosestSize for a size it decodes at.");
-        }
-
         var pixels = NativeFramePixels.Allocate(_description.PixelFormat, width, height);
         try
         {
-            ReadUpTo(reader, index, pixels);
+            ReadScaled(index, width, height, pixels.Image);
             return pixels;
         }
         catch
@@ -278,16 +293,52 @@ internal sealed class SequentialFrameSource : FrameSource
     /// <inheritdoc />
     public override void Dispose() => CloseReader();
 
-    private static void ReadUpTo(FrameReader reader, int index, NativeFramePixels pixels)
+    private static void ReadUpTo(FrameReader reader, int index, Image target)
     {
         // The reader composites on a canvas of its own, so the frames before the one wanted can pass through the same memory
         while (reader.FramesRead <= index)
         {
-            if (!reader.ReadInto(pixels.Image))
+            if (!reader.ReadInto(target))
             {
                 throw new WicException(HResults.WINCODEC_ERR_FRAMEMISSING, $"The image has no frame {index}.");
             }
         }
+    }
+
+    private void ReadFull(int index, Image target)
+    {
+        try
+        {
+            if (_reader is null || _reader.FramesRead > index)
+            {
+                CloseReader();
+                _reader = OpenReader(targetSize: null);
+            }
+
+            ReadUpTo(_reader, index, target);
+            if (_reader.FramesRead >= _frameCount)
+            {
+                // Nothing left to read: give back the working memory of the reader now
+                CloseReader();
+            }
+        }
+        catch
+        {
+            CloseReader();
+            throw;
+        }
+    }
+
+    private void ReadScaled(int index, int width, int height, Image target)
+    {
+        CloseReader();
+        using var reader = OpenReader(new Size(width, height));
+        if (reader.Info.Width != width || reader.Info.Height != height)
+        {
+            throw new WicException(HResults.WINCODEC_ERR_INVALIDPARAMETER, $"The frame does not decode at {width}x{height}; ask GetClosestSize for a size it decodes at.");
+        }
+
+        ReadUpTo(reader, index, target);
     }
 
     private FrameReader OpenReader(Size? targetSize)
