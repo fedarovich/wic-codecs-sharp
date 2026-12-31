@@ -176,7 +176,8 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
         GetCore();
 
         // The thumbnail is the frame, reduced by the scaler of WIC. The scaler asks the frame to decode at a reduced
-        // size where the format can, and nothing is decoded before the caller copies the pixels of the thumbnail.
+        // size where the format can, and nothing is decoded before the scaler asks for a size or for pixels: a JPEG
+        // XL file is decoded when it asks for the closest size, as only then is it known whether the file has one.
         // The scaler gives deep, floating-point and CMYK frames in a pixel format of its own
         var source = CodecComWrappers.GetInterface(this, WicGuids.IID_IWICBitmapSource);
         try

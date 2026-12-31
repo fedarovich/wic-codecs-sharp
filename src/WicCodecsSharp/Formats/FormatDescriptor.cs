@@ -105,6 +105,12 @@ internal sealed class FormatDescriptor
     /// <summary>Gets a value indicating whether the decoder can decode at a reduced size.</summary>
     public bool SupportsScaledDecode { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether the reduced size comes from decoding the file at once, not from a reader of
+    /// frames, and only for some files: the size a file reduces to is known once it is decoded.
+    /// </summary>
+    public bool ScalesOnlyWhenLoaded { get; init; }
+
     /// <summary>Gets the signatures WIC matches to pick the decoder.</summary>
     public required SignaturePattern[] Patterns { get; init; }
 

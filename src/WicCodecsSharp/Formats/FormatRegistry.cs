@@ -211,6 +211,7 @@ internal static class FormatRegistry
             DecodeModel = DecodeModel.Sequential, EncodeModel = EncodeModel.AnimationStreamed,
             DecodePixels = Color16 | Float, EncodePixels = Color16,
             SupportsAnimation = true, SupportsMultiframe = true, SupportsLossless = true,
+            SupportsScaledDecode = true, ScalesOnlyWhenLoaded = true,
             Patterns =
             [
                 SignaturePattern.Bytes(0, 0xFF, 0x0A),
