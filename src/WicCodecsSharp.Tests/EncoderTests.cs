@@ -329,6 +329,163 @@ public class EncoderTests
     }
 
     [Test]
+    [Arguments("Bmp", true)]
+    [Arguments("Bmp", false)]
+    [Arguments("Png", true)]
+    [Arguments("Png", false)]
+    public async Task Frame_is_described_before_its_pixels(string key, bool wholeFrame)
+    {
+        // The encoders of Windows refuse the same calls with the same result once the first pixels are written
+        var format = Samples.Format(key);
+        using var gradient = Samples.Gradient(16, 12);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+
+        var (errors, data) = DescribeAfterPixels(format, source, wholeFrame ? source.Height : 1);
+
+        await Assert.That(errors.Resolution).IsEqualTo(HResults.WINCODEC_ERR_WRONGSTATE);
+        await Assert.That(errors.Size).IsEqualTo(HResults.WINCODEC_ERR_WRONGSTATE);
+        await Assert.That(errors.PixelFormat).IsEqualTo(HResults.WINCODEC_ERR_WRONGSTATE);
+        await Assert.That(errors.ColorContexts).IsEqualTo(HResults.WINCODEC_ERR_WRONGSTATE);
+
+        // What was set before the pixels is in the file
+        using var stream = new MemoryStream(data);
+        var metadata = Image.Identify(stream).Metadata;
+        await Assert.That(Math.Abs(metadata.Resolution!.HorizontalDpi - 150)).IsLessThan(0.5);
+        await Assert.That(Samples.ReferenceDecode(data, PixelFormat.Bgra32).Pixels.AsSpan().SequenceEqual(source.Pixels)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("Bmp")]
+    [Arguments("Tga")]
+    [Arguments("Qoi")]
+    [Arguments("Jpeg")]
+    [Arguments("Png")]
+    [Arguments("Gif")]
+    [Arguments("Tiff")]
+    [Arguments("Dds")]
+    public async Task Pixels_make_the_same_file_however_they_are_handed_over(string key)
+    {
+        var format = Samples.Format(key);
+        var pixelFormat = format.EncoderPixelFormats[0];
+        using var gradient = Samples.Gradient(61, 47, alpha: HasAlpha(format, pixelFormat));
+        using var image = Samples.Convert(gradient, pixelFormat);
+        var source = Samples.ToBuffer(image, pixelFormat);
+
+        var whole = EncodeHandingOver(format, source, Handover.Whole).Data;
+        var bands = EncodeHandingOver(format, source, Handover.Bands).Data;
+        var widerStride = EncodeHandingOver(format, source, Handover.WiderStride).Data;
+        var bitmap = EncodeHandingOver(format, source, Handover.WicBitmap).Data;
+
+        await Assert.That(whole.Length).IsGreaterThan(0);
+        await Assert.That(bands.AsSpan().SequenceEqual(whole)).IsTrue();
+        await Assert.That(widerStride.AsSpan().SequenceEqual(whole)).IsTrue();
+        await Assert.That(bitmap.AsSpan().SequenceEqual(whole)).IsTrue();
+    }
+
+    [Test]
+    public async Task Whole_frame_is_encoded_while_it_is_handed_over_where_the_format_writes_frames_as_they_come()
+    {
+        // 256 KB of pixels, four times what the encoder buffers: what is encoded reaches the stream of the host. The
+        // frame of a format that writes at once, given in one piece, is encoded from the memory of the caller, during
+        // the call; given in bands, it is kept and encoded when it is committed, as every frame of a PNG, which may
+        // turn out to be the first of an animation.
+        using var gradient = Samples.Gradient(256, 256);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+        var bmp = Samples.Format("Bmp");
+
+        var whole = EncodeHandingOver(bmp, source, Handover.Whole).WrittenBeforeCommit;
+        var bitmap = EncodeHandingOver(bmp, source, Handover.WicBitmap).WrittenBeforeCommit;
+        var bands = EncodeHandingOver(bmp, source, Handover.Bands).WrittenBeforeCommit;
+        var heldBack = EncodeHandingOver(Samples.Format("Png"), source, Handover.Whole).WrittenBeforeCommit;
+
+        await Assert.That(whole).IsGreaterThan(source.Pixels.Length / 2);
+        await Assert.That(bitmap).IsGreaterThan(source.Pixels.Length / 2);
+        await Assert.That(bands).IsEqualTo(0L);
+        await Assert.That(heldBack).IsEqualTo(0L);
+    }
+
+    [Test]
+    public async Task Frame_written_but_released_without_commit_makes_no_file()
+    {
+        using var gradient = Samples.Gradient(16, 12);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+
+        var (anotherFrame, commit) = AbandonWrittenFrame(Samples.Format("Bmp"), source);
+
+        await Assert.That(anotherFrame).IsEqualTo(HResults.WINCODEC_ERR_WRONGSTATE);
+        await Assert.That(commit).IsEqualTo(HResults.WINCODEC_ERR_FRAMEMISSING);
+    }
+
+    [Test]
+    [Arguments("Bmp", false)]
+    [Arguments("Bmp", true)]
+    [Arguments("Dds", true)]
+    [Arguments("Qoi", false)]
+    [Arguments("Qoi", true)]
+    [Arguments("Png", true)]
+    [Arguments("Tiff", true)]
+    public async Task Large_file_leaves_the_stream_of_the_host_with_its_own_size(string key, bool onGlobalMemory)
+    {
+        // Noise does not compress: every file here is larger than the megabyte from which the encoder sizes the stream
+        // of the host ahead of what it writes. BMP and DDS announce their size, the others outgrow what they are given.
+        var format = Samples.Format(key);
+        var pixelFormat = format.EncoderPixelFormats[0];
+        using var noise = Noise(800, 600);
+        using var image = Samples.Convert(noise, pixelFormat);
+        var expected = Samples.Encode(format, image);
+        var stream = onGlobalMemory ? Com.CreateGlobalMemoryStream() : ComRuntime.CreateMemoryStream([]);
+        byte[] actual;
+        try
+        {
+            TestEncoder.EncodeTo(stream, format, new SourceFrame(Samples.ToBuffer(image, pixelFormat)));
+            actual = TestEncoder.ReadStream(stream);
+        }
+        finally
+        {
+            Marshal.Release(stream);
+        }
+
+        await Assert.That(expected.Length).IsGreaterThan(1024 * 1024);
+        await Assert.That(actual.Length).IsEqualTo(expected.Length);
+        await Assert.That(actual.AsSpan().SequenceEqual(expected)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(1000)]
+    [Arguments(4_000_000)]
+    public async Task Encoder_writes_from_the_position_of_the_stream_and_keeps_what_lies_around_its_file(int existing)
+    {
+        const int Start = 100;
+        var format = Samples.Format("Bmp");
+        using var noise = Noise(800, 600);
+        var expected = Samples.Encode(format, noise);
+        var content = new byte[existing];
+        content.AsSpan().Fill(0xEE);
+        var stream = ComRuntime.CreateMemoryStream(content);
+        byte[] actual;
+        try
+        {
+            using (var host = new ComStream(stream))
+            {
+                host.Position = Start;
+            }
+
+            TestEncoder.EncodeTo(stream, format, new SourceFrame(Samples.ToBuffer(noise, PixelFormat.Bgra32)));
+            actual = TestEncoder.ReadStream(stream);
+        }
+        finally
+        {
+            Marshal.Release(stream);
+        }
+
+        var end = Start + expected.Length;
+        await Assert.That(actual.Length).IsEqualTo(Math.Max(existing, end));
+        await Assert.That(actual.AsSpan(0, Start).ContainsAnyExcept((byte)0xEE)).IsFalse();
+        await Assert.That(actual.AsSpan(Start, expected.Length).SequenceEqual(expected)).IsTrue();
+        await Assert.That(actual.AsSpan(end).ContainsAnyExcept((byte)0xEE)).IsFalse();
+    }
+
+    [Test]
     public async Task Stream_is_released_when_the_encoder_commits()
     {
         var format = Samples.Format("Qoi");
@@ -343,6 +500,209 @@ public class EncoderTests
 
     private static bool HasAlpha(FormatDescriptor format, PixelFormat pixelFormat) =>
         PixelFormats.HasAlpha(pixelFormat) && format.EncodePixels.HasFlag(PixelCapabilities.Alpha);
+
+    // How the pixels of a frame reach the encoder
+    private enum Handover
+    {
+        Whole,
+        Bands,
+        WiderStride,
+        WicBitmap,
+    }
+
+    private static Image<Rgba32> Noise(int width, int height)
+    {
+        var random = new Random(5);
+        var image = new Image<Rgba32>(width, height);
+        var frame = image.Frames[0];
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var value = random.Next();
+                frame[x, y] = new Rgba32((byte)value, (byte)(value >> 8), (byte)(value >> 16), 255);
+            }
+        }
+
+        return image;
+    }
+
+    // Encodes one frame and tells how much of the file was in the stream of the host before the frame was committed
+    private static unsafe (byte[] Data, long WrittenBeforeCommit) EncodeHandingOver(FormatDescriptor format, PixelBuffer source, Handover handover)
+    {
+        var stream = ComRuntime.CreateMemoryStream([]);
+        var encoder = ComRuntime.Attach<IWICBitmapEncoder>(CodecHost.CreateInstance(format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder));
+        try
+        {
+            encoder.Initialize(stream, 2);
+            var (frame, bag) = TestEncoder.CreateFrame(encoder);
+            long written;
+            try
+            {
+                var pixelFormat = PixelFormatMap.ToWic(source.Format);
+                frame.Initialize(bag);
+                frame.SetSize((uint)source.Width, (uint)source.Height);
+                frame.SetPixelFormat(&pixelFormat);
+                switch (handover)
+                {
+                    case Handover.Whole:
+                        Write(frame, source, source.Height);
+                        break;
+
+                    case Handover.Bands:
+                        var band = (source.Height + 2) / 3;
+                        for (var y = 0; y < source.Height; y += band)
+                        {
+                            var lines = Math.Min(band, source.Height - y);
+                            fixed (byte* buffer = &source.Pixels[y * source.Stride])
+                            {
+                                frame.WritePixels((uint)lines, (uint)source.Stride, (uint)(lines * source.Stride), buffer);
+                            }
+                        }
+
+                        break;
+
+                    case Handover.WiderStride:
+                        var stride = source.Stride + 13;
+                        var padded = new byte[stride * source.Height];
+                        padded.AsSpan().Fill(0xCD);
+                        for (var y = 0; y < source.Height; y++)
+                        {
+                            source.Pixels.AsSpan(y * source.Stride, source.Stride).CopyTo(padded.AsSpan(y * stride));
+                        }
+
+                        fixed (byte* buffer = padded)
+                        {
+                            frame.WritePixels((uint)source.Height, (uint)stride, (uint)padded.Length, buffer);
+                        }
+
+                        break;
+
+                    case Handover.WicBitmap:
+                        var bitmap = Com.CreateWicBitmap(source.Width, source.Height, pixelFormat, source.Pixels, source.Stride);
+                        try
+                        {
+                            frame.WriteSource(bitmap, null);
+                        }
+                        finally
+                        {
+                            Marshal.Release(bitmap);
+                        }
+
+                        break;
+                }
+
+                using (var host = new ComStream(stream))
+                {
+                    written = host.Length;
+                }
+
+                frame.Commit();
+            }
+            finally
+            {
+                ComRuntime.Release(frame);
+                Marshal.Release(bag);
+            }
+
+            encoder.Commit();
+            return (TestEncoder.ReadStream(stream), written);
+        }
+        finally
+        {
+            ComRuntime.Release(encoder);
+            Marshal.Release(stream);
+        }
+    }
+
+    private static unsafe ((int Resolution, int Size, int PixelFormat, int ColorContexts) Errors, byte[] Data) DescribeAfterPixels(FormatDescriptor format, PixelBuffer source, int firstLines)
+    {
+        var stream = ComRuntime.CreateMemoryStream([]);
+        var encoder = ComRuntime.Attach<IWICBitmapEncoder>(CodecHost.CreateInstance(format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder));
+        try
+        {
+            encoder.Initialize(stream, 2);
+            var (frame, bag) = TestEncoder.CreateFrame(encoder);
+            (int, int, int, int) errors;
+            try
+            {
+                var pixelFormat = PixelFormatMap.ToWic(source.Format);
+                frame.Initialize(bag);
+                frame.SetSize((uint)source.Width, (uint)source.Height);
+                frame.SetPixelFormat(&pixelFormat);
+                frame.SetResolution(150, 150);
+                Write(frame, source, firstLines);
+                errors = (
+                    Com.HResultOf(() => frame.SetResolution(300, 300)),
+                    Com.HResultOf(() => frame.SetSize((uint)source.Width, (uint)source.Height)),
+                    Com.HResultOf(() =>
+                    {
+                        var again = PixelFormatMap.ToWic(source.Format);
+                        frame.SetPixelFormat(&again);
+                    }),
+                    Com.HResultOf(() => frame.SetColorContexts(0, null)));
+                if (firstLines < source.Height)
+                {
+                    var rest = source.Height - firstLines;
+                    fixed (byte* buffer = &source.Pixels[firstLines * source.Stride])
+                    {
+                        frame.WritePixels((uint)rest, (uint)source.Stride, (uint)(rest * source.Stride), buffer);
+                    }
+                }
+
+                frame.Commit();
+            }
+            finally
+            {
+                ComRuntime.Release(frame);
+                Marshal.Release(bag);
+            }
+
+            encoder.Commit();
+            return (errors, TestEncoder.ReadStream(stream));
+        }
+        finally
+        {
+            ComRuntime.Release(encoder);
+            Marshal.Release(stream);
+        }
+    }
+
+    private static unsafe (int AnotherFrame, int Commit) AbandonWrittenFrame(FormatDescriptor format, PixelBuffer source)
+    {
+        var stream = ComRuntime.CreateMemoryStream([]);
+        var encoder = ComRuntime.Attach<IWICBitmapEncoder>(CodecHost.CreateInstance(format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder));
+        try
+        {
+            encoder.Initialize(stream, 2);
+            var (frame, bag) = TestEncoder.CreateFrame(encoder);
+            try
+            {
+                var pixelFormat = PixelFormatMap.ToWic(source.Format);
+                frame.Initialize(bag);
+                frame.SetSize((uint)source.Width, (uint)source.Height);
+                frame.SetPixelFormat(&pixelFormat);
+                Write(frame, source, source.Height);
+            }
+            finally
+            {
+                ComRuntime.Release(frame);
+                Marshal.Release(bag);
+            }
+
+            var anotherFrame = Com.HResultOf(() =>
+            {
+                nint next;
+                encoder.CreateNewFrame(&next, null);
+            });
+            return (anotherFrame, Com.HResultOf(encoder.Commit));
+        }
+        finally
+        {
+            ComRuntime.Release(encoder);
+            Marshal.Release(stream);
+        }
+    }
 
     private static unsafe (int Count, float? Quality) ReadPropertyBag(FormatDescriptor format)
     {

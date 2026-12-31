@@ -215,6 +215,10 @@ What the codecs implement:
 
 All objects are free threaded (`ThreadingModel=Both`).
 
+A frame is described before its pixels are written: `SetSize`, `SetPixelFormat`, `SetResolution` and
+`SetColorContexts` answer `WINCODEC_ERR_WRONGSTATE` after the first `WritePixels` or `WriteSource`, as they do with
+the encoders of Windows. An encoder may write a frame to the stream as soon as it has its pixels.
+
 ## Encoder options
 
 The property bag `IWICBitmapEncoder::CreateNewFrame` returns holds the options below with their defaults; set values
@@ -694,8 +698,18 @@ dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *Inbox
 - TIFF, ICO, CUR, DDS, KTX 2.0, Netpbm, ANI and DNG files can hold several images, or are only read whole: the
   imaging library decodes them into memory of its own, on the garbage-collected heap, and the pixels are copied from
   there.
-- The pixels handed to an encoder live in native memory until the frame is written.
+- An encoder of a format that holds one image per file (BMP, JPEG, QOI, TGA and others) encodes a frame it gets in
+  one piece during that call, from the memory of the caller, and keeps no copy: a whole frame in one `WritePixels`
+  call, or a WIC bitmap (`IWICBitmap`) in the pixel format of the frame given to `WriteSource`. Pixels that arrive
+  in bands or from any other source, pixels with an alpha channel for a format without transparency, and the frames
+  of the formats that can hold several (they are written when it is known how many there are), live in native memory
+  until they are written.
 - Streams of the host are read and written through a 64 KB native buffer.
+- While it writes a file of more than a megabyte, an encoder sizes the stream of the host ahead of the data
+  (`IStream::SetSize`): to the size of the file where the pixels are stored as they are (BMP, TGA, Netpbm, DDS,
+  KTX 2.0), otherwise to twice what is written so far. When the encoder is committed the stream gets the size of the
+  file. A memory stream then does not move what it holds every time it grows, which a stream of
+  `CreateStreamOnHGlobal` does at every write. A stream that cannot be sized is written as it comes.
 - The imaging library works with pooled buffers. The pool keeps at most 16 MB and is emptied ten seconds after the
   last codec object is released.
 - A decode may use up to half of the physical memory of the machine; a file that would need more is refused with

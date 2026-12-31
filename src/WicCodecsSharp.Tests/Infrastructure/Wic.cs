@@ -289,27 +289,32 @@ internal static unsafe class TestEncoder
         var stream = ComRuntime.CreateMemoryStream([]);
         try
         {
-            var encoder = ComRuntime.Attach<IWICBitmapEncoder>(CodecHost.CreateInstance(format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder));
-            try
-            {
-                encoder.Initialize(stream, 2);
-                foreach (var source in frames)
-                {
-                    WriteFrame(format, encoder, source);
-                }
-
-                encoder.Commit();
-            }
-            finally
-            {
-                ComRuntime.Release(encoder);
-            }
-
+            EncodeTo(stream, format, frames);
             return ReadStream(stream);
         }
         finally
         {
             Marshal.Release(stream);
+        }
+    }
+
+    /// <summary>Encodes frames to a stream of the caller, from the position the stream is at.</summary>
+    public static void EncodeTo(nint stream, FormatDescriptor format, params ReadOnlySpan<SourceFrame> frames)
+    {
+        var encoder = ComRuntime.Attach<IWICBitmapEncoder>(CodecHost.CreateInstance(format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder));
+        try
+        {
+            encoder.Initialize(stream, 2);
+            foreach (var source in frames)
+            {
+                WriteFrame(format, encoder, source);
+            }
+
+            encoder.Commit();
+        }
+        finally
+        {
+            ComRuntime.Release(encoder);
         }
     }
 

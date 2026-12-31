@@ -19,7 +19,7 @@ internal unsafe partial interface IWICMetadataQueryReader
 }
 
 /// <summary>Small COM helpers of the tests.</summary>
-internal static unsafe class Com
+internal static unsafe partial class Com
 {
     public static readonly Guid IID_IWICMetadataQueryReader = new("30989668-E1C9-4597-B395-458EEDB808DF");
 
@@ -55,6 +55,20 @@ internal static unsafe class Com
 
         return hresult;
     }
+
+    /// <summary>
+    /// Creates an empty stream on global memory (CreateStreamOnHGlobal): the classic way to encode to memory, and a
+    /// stream that moves all it holds whenever a write makes it grow.
+    /// </summary>
+    public static nint CreateGlobalMemoryStream()
+    {
+        nint stream;
+        Marshal.ThrowExceptionForHR(CreateStreamOnHGlobal(0, 1, &stream));
+        return stream;
+    }
+
+    [LibraryImport("ole32.dll")]
+    private static partial int CreateStreamOnHGlobal(nint global, int deleteOnRelease, nint* stream);
 
     /// <summary>Creates a WIC bitmap over a copy of pixels, as a foreign IWICBitmapSource.</summary>
     public static nint CreateWicBitmap(int width, int height, Guid pixelFormat, byte[] pixels, int stride)

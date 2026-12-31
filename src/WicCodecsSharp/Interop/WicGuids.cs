@@ -9,6 +9,7 @@ internal static class WicGuids
     public static readonly Guid IID_IStream = new("0000000C-0000-0000-C000-000000000046");
 
     public static readonly Guid IID_IWICBitmapSource = new("00000120-a8f2-4877-ba0a-fd2b6645fb94");
+    public static readonly Guid IID_IWICBitmap = new("00000121-a8f2-4877-ba0a-fd2b6645fb94");
     public static readonly Guid IID_IWICBitmapFrameDecode = new("3B16811B-6A43-4ec9-A813-3D930C13B940");
     public static readonly Guid IID_IWICBitmapDecoder = new("9EDDE9E7-8DEE-47ea-99DF-E6FAF2ED44BF");
     public static readonly Guid IID_IWICBitmapSourceTransform = new("3B16811B-6A43-4ec9-B713-3D5A0C13B940");

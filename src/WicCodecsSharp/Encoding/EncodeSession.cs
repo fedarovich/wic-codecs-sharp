@@ -32,10 +32,11 @@ internal sealed class EncodedFrame : IDisposable
 }
 
 /// <summary>
-/// Turns the frames committed to an encoder into a file. Frames are written as early as the format allows and their
+/// Turns the frames given to an encoder into a file. Frames are written as early as the format allows and their
 /// memory is released as soon as they are written:
 /// <list type="bullet">
-/// <item>a format with one image per file is written when its frame is committed;</item>
+/// <item>a format with one image per file is written when its frame is committed, or already when its pixels arrive,
+/// if they arrive in one piece: the frame is then written from the memory of the caller and never copied;</item>
 /// <item>an animation that can be streamed keeps its first frame (a file with a single frame is written as a still
 /// image, not as an animation of one frame) and then writes every frame as it arrives;</item>
 /// <item>an animation whose frame count precedes its data, and a collection, keep their frames until the encoder commits.</item>
@@ -44,18 +45,24 @@ internal sealed class EncodedFrame : IDisposable
 /// </summary>
 internal sealed class EncodeSession : IDisposable
 {
+    // A file that stores its pixels as they are has little else: a header, a palette, the padding of its rows
+    private const long UncompressedFileOverhead = 64 * 1024;
+
     private readonly FormatDescriptor _format;
-    private readonly Stream _stream;
+    private readonly BufferedComStream _stream;
     private readonly List<EncodedFrame> _pending = [];
     private FrameWriter? _writer;
     private PixelFormat _writerFormat;
     private Size _writerSize;
     private bool _completed;
 
+    // A frame was written from the memory of its caller and is not committed yet
+    private bool _directPending;
+
     /// <summary>Initializes a new instance of the <see cref="EncodeSession"/> class.</summary>
     /// <param name="format">The format to write.</param>
     /// <param name="stream">The stream that receives the file; the session does not own it.</param>
-    public EncodeSession(FormatDescriptor format, Stream stream)
+    public EncodeSession(FormatDescriptor format, BufferedComStream stream)
     {
         _format = format;
         _stream = stream;
@@ -65,7 +72,19 @@ internal sealed class EncodeSession : IDisposable
     public int FrameCount { get; private set; }
 
     /// <summary>Gets a value indicating whether the format takes another frame.</summary>
-    public bool AcceptsFrame => !_completed && (FrameCount == 0 || _format.EncodeModel != EncodeModel.Single);
+    public bool AcceptsFrame => !_completed && !_directPending && (FrameCount == 0 || _format.EncodeModel != EncodeModel.Single);
+
+    /// <summary>
+    /// Gets a value indicating whether the next frame can be written with <see cref="WriteDirect"/>: the format writes a
+    /// frame as soon as it has it.
+    /// </summary>
+    public bool CanWriteDirect => AcceptsFrame && _format.EncodeModel == EncodeModel.Single;
+
+    /// <summary>
+    /// Gets a value indicating whether a frame was written with <see cref="WriteDirect"/> and is not committed: the
+    /// file has its pixels already, so the session takes no other frame.
+    /// </summary>
+    public bool HasUncommittedFrame => _directPending;
 
     /// <summary>
     /// Gets the pixel format the next frame must have, or <see langword="null"/> when it is free to choose: the frames of
@@ -84,6 +103,36 @@ internal sealed class EncodeSession : IDisposable
         }
     }
 
+    /// <summary>
+    /// Writes a frame from pixels that are only there during the call: the memory a caller passed to the encoder. The
+    /// frame counts once <see cref="CommitDirect"/> is called; until then the session takes no other frame.
+    /// </summary>
+    /// <param name="image">The image of the library over the pixels, carrying the metadata of the frame.</param>
+    /// <param name="options">The options the caller set on the frame.</param>
+    public void WriteDirect(Image image, OptionValues options)
+    {
+        if (!CanWriteDirect)
+        {
+            throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The frame cannot be written yet.");
+        }
+
+        // Whatever happens now, the stream has part of a frame: the session is done with frames
+        _directPending = true;
+        SaveSingle(image, options);
+    }
+
+    /// <summary>Counts the frame written with <see cref="WriteDirect"/>: its caller committed it.</summary>
+    public void CommitDirect()
+    {
+        if (!_directPending || _completed)
+        {
+            throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "No frame is waiting to be committed.");
+        }
+
+        _directPending = false;
+        FrameCount++;
+    }
+
     /// <summary>Takes a committed frame. The session owns it from here on, whatever happens.</summary>
     /// <param name="frame">The frame.</param>
     public void Add(EncodedFrame frame)
@@ -98,7 +147,7 @@ internal sealed class EncodeSession : IDisposable
             switch (_format.EncodeModel)
             {
                 case EncodeModel.Single:
-                    SaveSingle(frame);
+                    SaveSingle(frame.Image, frame.Options);
                     frame.Dispose();
                     break;
 
@@ -158,7 +207,7 @@ internal sealed class EncodeSession : IDisposable
         }
         else if (_pending.Count == 1)
         {
-            SaveSingle(_pending[0]);
+            SaveSingle(_pending[0].Image, _pending[0].Options);
         }
         else if (_pending.Count > 1)
         {
@@ -208,20 +257,45 @@ internal sealed class EncodeSession : IDisposable
         }
     }
 
-    private void SaveSingle(EncodedFrame frame)
+    private void SaveSingle(Image image, OptionValues options)
     {
-        ApplyFrameMetadata(frame);
-        frame.Image.Save(_stream, _format.EncoderFactory(frame.Options));
+        ApplyFrameMetadata(image, options);
+        ExpectPixels(image);
+        image.Save(_stream, _format.EncoderFactory(options));
+    }
+
+    // Tells the stream how much a format that stores pixels as they are is about to write, so that the stream of the
+    // host is sized once. An option that compresses after all makes the file smaller than announced, which costs nothing.
+    private void ExpectPixels(params ReadOnlySpan<Image> images)
+    {
+        if (!_format.StoresPixelsUncompressed)
+        {
+            return;
+        }
+
+        var total = UncompressedFileOverhead;
+        foreach (var image in images)
+        {
+            // Rows may be padded to four bytes
+            var row = (((long)image.Width * PixelFormats.GetBytesPerPixel(image.PixelFormat)) + 3) & ~3L;
+            total = checked(total + (row * image.Height));
+        }
+
+        _stream.ExpectBytes(total);
     }
 
     private void SaveCollection()
     {
         using var collection = ImageCollection.Create(_format.CollectionKind, CodecConfiguration.Default);
         var sameSize = true;
-        foreach (var frame in _pending)
+        var images = new Image[_pending.Count];
+        for (var i = 0; i < images.Length; i++)
         {
-            sameSize &= frame.Image.Size == _pending[0].Image.Size;
+            images[i] = _pending[i].Image;
+            sameSize &= images[i].Size == images[0].Size;
         }
+
+        ExpectPixels(images);
 
         for (var i = 0; i < _pending.Count; i++)
         {
@@ -264,21 +338,21 @@ internal sealed class EncodeSession : IDisposable
     private void WriteFrame(FrameWriter writer, EncodedFrame frame)
     {
         CheckSameShape(_writerFormat, _writerSize, frame);
-        ApplyFrameMetadata(frame);
+        ApplyFrameMetadata(frame.Image, frame.Options);
         writer.Write(frame.Image);
     }
 
-    private void ApplyFrameMetadata(EncodedFrame frame)
+    private void ApplyFrameMetadata(Image image, OptionValues options)
     {
-        var metadata = frame.Image.Frames[0].Metadata;
+        var metadata = image.Frames[0].Metadata;
         if (_format.SupportsAnimation)
         {
-            metadata.Duration = FrameDuration.FromMilliseconds(AnimationOptions.Read(frame.Options, _format.SupportsLoopCount).DurationMilliseconds);
+            metadata.Duration = FrameDuration.FromMilliseconds(AnimationOptions.Read(options, _format.SupportsLoopCount).DurationMilliseconds);
         }
 
         if (_format.SupportsHotspot)
         {
-            var hotspot = HotspotOptions.Read(frame.Options);
+            var hotspot = HotspotOptions.Read(options);
             metadata.Hotspot = new Point(hotspot.X, hotspot.Y);
         }
     }

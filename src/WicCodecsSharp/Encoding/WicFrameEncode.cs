@@ -11,14 +11,24 @@ namespace WicCodecsSharp.Encoding;
 
 /// <summary>One frame of an image being encoded (IWICBitmapFrameEncode).</summary>
 /// <remarks>
-/// The pixels a caller writes go to native memory in the layout of the imaging library, so that the library encodes
-/// them in place when the frame is committed.
+/// <para>
+/// A caller that writes the whole frame in one call has it encoded during that call, from its own memory: the frame
+/// is never copied. Pixels that arrive in pieces, or from a bitmap source, go to native memory in the layout of the
+/// imaging library and are encoded in place when the frame is committed.
+/// </para>
+/// <para>
+/// Everything else about a frame (size, pixel format, resolution, color profile) is therefore set before its pixels,
+/// and refused with <c>WINCODEC_ERR_WRONGSTATE</c> afterwards, as the encoders of Windows do.
+/// </para>
 /// </remarks>
 [GeneratedComClass]
 internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, IComExposedObject
 {
     // A source is asked for at most this many bytes at a time, so that the size of a band fits the 32 bits of CopyPixels
     private const ulong MaxBandBytes = 1UL << 30;
+
+    // WICBitmapLockRead
+    private const uint BitmapLockRead = 1;
 
     private static readonly VtableSet s_vtables = VtableSet.Create(new ComInterfaceDefinition(WicGuids.IID_IWICBitmapFrameEncode, typeof(IWICBitmapFrameEncode), 14));
 
@@ -33,6 +43,12 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
     private byte[]? _colorProfile;
     private NativeFramePixels? _pixels;
     private int _linesWritten;
+
+    // The first pixels arrived: the frame cannot change any more
+    private bool _pixelsStarted;
+
+    // The frame was encoded from the memory of the caller and is in the file already
+    private bool _written;
 
     /// <summary>Initializes a new instance of the <see cref="WicFrameEncode"/> class.</summary>
     /// <param name="encoder">The encoder the frame belongs to.</param>
@@ -94,6 +110,7 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
         lock (_encoder.SyncRoot)
         {
             RequireInitialized();
+            RequireNoPixels();
             if (!(dpiX > 0) || !(dpiY > 0) || !double.IsFinite(dpiX) || !double.IsFinite(dpiY))
             {
                 throw new WicException(HResults.WINCODEC_ERR_INVALIDPARAMETER, "The resolution must be positive.");
@@ -127,6 +144,7 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
         lock (_encoder.SyncRoot)
         {
             RequireInitialized();
+            RequireNoPixels();
             _colorProfile = profile;
         }
     }
@@ -159,17 +177,13 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
                 throw new WicException(HResults.WINCODEC_ERR_CODECTOOMANYSCANLINES);
             }
 
+            FramePixels.ValidateBuffer(_width, (int)lineCount, PixelFormats.GetBytesPerPixel(_pixelFormat), stride, bufferSize, pixels);
+            if (_linesWritten == 0 && lineCount == (uint)_height && stride <= int.MaxValue && TryEncodeDirect(pixels, (int)stride))
+            {
+                return;
+            }
+
             var destination = GetPixels();
-            if (stride < destination.Stride)
-            {
-                throw new WicException(HResults.WINCODEC_ERR_INVALIDPARAMETER, "The stride is smaller than a row.");
-            }
-
-            if (bufferSize < ((ulong)(lineCount - 1) * stride) + destination.Stride)
-            {
-                throw new WicException(HResults.WINCODEC_ERR_INSUFFICIENTBUFFER);
-            }
-
             var target = destination.Data + ((nuint)_linesWritten * destination.Stride);
             if (stride == destination.Stride)
             {
@@ -250,6 +264,11 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
                 var targetFormat = PixelFormatMap.ToWic(_pixelFormat);
                 if (sourceFormat == targetFormat)
                 {
+                    if (_linesWritten == 0 && area.Height == _height && TryEncodeLocked(source, area))
+                    {
+                        return;
+                    }
+
                     CopyFrom(bitmap, area);
                     return;
                 }
@@ -280,6 +299,13 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
         lock (_encoder.SyncRoot)
         {
             RequireInitialized();
+            if (_written)
+            {
+                _state = State.Committed;
+                _encoder.CommitDirectFrame(this);
+                return;
+            }
+
             if (_pixels is null || _linesWritten != _height)
             {
                 throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, $"The frame has {_linesWritten} of its {_height} lines.");
@@ -339,13 +365,105 @@ internal sealed unsafe partial class WicFrameEncode : IWICBitmapFrameEncode, ICo
 
     private void RequireNoPixels()
     {
-        if (_pixels is not null)
+        if (_pixelsStarted)
         {
-            throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The pixels of the frame are already being written.");
+            throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "A frame is described before its pixels are written.");
         }
     }
 
-    private NativeFramePixels GetPixels() => _pixels ??= NativeFramePixels.Allocate(_pixelFormat, _width, _height);
+    private NativeFramePixels GetPixels()
+    {
+        _pixelsStarted = true;
+        return _pixels ??= NativeFramePixels.Allocate(_pixelFormat, _width, _height);
+    }
+
+    // A bitmap of WIC keeps its pixels in memory and lends them out: a whole frame that comes from one is encoded from
+    // there, as from the buffer of WritePixels. Any other source can only copy its pixels somewhere.
+    private bool TryEncodeLocked(nint source, WICRect area)
+    {
+        if (!CanEncodeDirect())
+        {
+            return false;
+        }
+
+        var iid = WicGuids.IID_IWICBitmap;
+        if (Marshal.QueryInterface(source, in iid, out var pointer) < 0)
+        {
+            return false;
+        }
+
+        var bitmap = ComRuntime.Attach<IWICBitmap>(pointer);
+        try
+        {
+            // A bitmap that is being written to elsewhere refuses; its pixels are then copied, if it lets them
+            nint lockPointer;
+            if (bitmap.Lock(&area, BitmapLockRead, &lockPointer) < 0 || lockPointer == 0)
+            {
+                return false;
+            }
+
+            var bitmapLock = ComRuntime.Attach<IWICBitmapLock>(lockPointer);
+            try
+            {
+                uint stride, size;
+                byte* data;
+                var rowBytes = (ulong)_width * (ulong)PixelFormats.GetBytesPerPixel(_pixelFormat);
+                if (bitmapLock.GetStride(&stride) < 0 || bitmapLock.GetDataPointer(&size, &data) < 0 || data is null
+                    || stride > int.MaxValue || stride < rowBytes || size < ((ulong)(_height - 1) * stride) + rowBytes)
+                {
+                    return false;
+                }
+
+                return TryEncodeDirect(data, (int)stride);
+            }
+            finally
+            {
+                ComRuntime.Release(bitmapLock);
+            }
+        }
+        finally
+        {
+            ComRuntime.Release(bitmap);
+        }
+    }
+
+    // Pixels with an alpha channel that go to a format without transparency are made opaque before they are encoded,
+    // which is not done to memory of the caller: such a frame is copied first
+    private bool CanEncodeDirect() =>
+        _encoder.CanWriteFrameDirect(this) && (!PixelFormats.HasAlpha(_pixelFormat) || _encoder.Format.EncodePixels.HasFlag(PixelCapabilities.Alpha));
+
+    // The whole frame in one call: where the format writes a frame as soon as it has it, the library encodes the
+    // pixels where the caller has them. For the formats that store pixels as they are, the copy this saves is most of
+    // the work.
+    private bool TryEncodeDirect(byte* pixels, int stride)
+    {
+        if (!CanEncodeDirect())
+        {
+            return false;
+        }
+
+        using var image = Image.WrapMemory(_pixelFormat, pixels, _width, _height, stride, release: null, CodecConfiguration.Default);
+        ApplyMetadata(image.Metadata);
+        try
+        {
+            if (!_encoder.TryWriteFrameDirect(this, image, _options))
+            {
+                return false;
+            }
+        }
+        catch
+        {
+            // Part of the frame may be in the file: nothing more can be done with it
+            _pixelsStarted = true;
+            _state = State.Committed;
+            throw;
+        }
+
+        _pixelsStarted = true;
+        _written = true;
+        _linesWritten = _height;
+        return true;
+    }
 
     private void CopyFrom(IWICBitmapSource bitmap, WICRect area)
     {

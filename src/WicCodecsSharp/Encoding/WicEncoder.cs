@@ -17,7 +17,7 @@ internal sealed unsafe partial class WicEncoder : IWICBitmapEncoder, IComExposed
     private static readonly VtableSet s_vtables = VtableSet.Create(new ComInterfaceDefinition(WicGuids.IID_IWICBitmapEncoder, typeof(IWICBitmapEncoder), 13));
 
     private readonly FormatDescriptor _format;
-    private Stream? _stream;
+    private BufferedComStream? _stream;
     private EncodeSession? _session;
     private WicFrameEncode? _openFrame;
     private long _started;
@@ -62,7 +62,7 @@ internal sealed unsafe partial class WicEncoder : IWICBitmapEncoder, IComExposed
                 throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The encoder is already initialized.");
             }
 
-            _stream = new BufferedComStream(stream, StreamBufferSize, fromStart: false);
+            _stream = new BufferedComStream(stream, StreamBufferSize, fromStart: false) { ReserveAhead = true };
             _session = new EncodeSession(_format, _stream);
             _started = Stopwatch.GetTimestamp();
             CodecConfiguration.AddObject();
@@ -121,6 +121,11 @@ internal sealed unsafe partial class WicEncoder : IWICBitmapEncoder, IComExposed
                 throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The previous frame is not committed.");
             }
 
+            if (session.HasUncommittedFrame)
+            {
+                throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "A frame was written and released without being committed.");
+            }
+
             if (!session.AcceptsFrame)
             {
                 throw new WicException(HResults.WINCODEC_ERR_UNSUPPORTEDOPERATION, $"A {_format.DisplayName} file holds one image.");
@@ -169,6 +174,9 @@ internal sealed unsafe partial class WicEncoder : IWICBitmapEncoder, IComExposed
             try
             {
                 session.Complete();
+
+                // The file is whole: the stream of the host gets the size of the file, where more was reserved
+                _stream!.TrimReservation();
                 CodecEventSource.Log.EncoderCommitted(_format.Key, session.FrameCount, (int)Stopwatch.GetElapsedTime(_started).TotalMilliseconds);
             }
             finally
@@ -218,6 +226,48 @@ internal sealed unsafe partial class WicEncoder : IWICBitmapEncoder, IComExposed
 
         _openFrame = null;
         session.Add(content);
+    }
+
+    /// <summary>
+    /// Tells whether <see cref="TryWriteFrameDirect"/> would write the frame: the format writes a frame as soon as it
+    /// has it. Call under <see cref="SyncRoot"/>.
+    /// </summary>
+    /// <param name="frame">The COM object of the frame.</param>
+    /// <returns><see langword="true"/> when the frame can be written from the memory of its caller.</returns>
+    public bool CanWriteFrameDirect(WicFrameEncode frame) => ReferenceEquals(_openFrame, frame) && _session is { CanWriteDirect: true };
+
+    /// <summary>
+    /// Writes a frame from pixels that are only there during the call, if the format writes a frame as soon as it has
+    /// it. Call under <see cref="SyncRoot"/>.
+    /// </summary>
+    /// <param name="frame">The COM object of the frame.</param>
+    /// <param name="image">The image of the library over the pixels, carrying the metadata of the frame.</param>
+    /// <param name="options">The options the caller set on the frame.</param>
+    /// <returns><see langword="false"/> when the format holds its frames back: the frame must keep the pixels.</returns>
+    public bool TryWriteFrameDirect(WicFrameEncode frame, Meziantou.Framework.Imaging.Image image, OptionValues options)
+    {
+        var session = GetSession();
+        if (!ReferenceEquals(_openFrame, frame) || !session.CanWriteDirect)
+        {
+            return false;
+        }
+
+        session.WriteDirect(image, options);
+        return true;
+    }
+
+    /// <summary>Takes the commit of a frame written with <see cref="TryWriteFrameDirect"/>. Call under <see cref="SyncRoot"/>.</summary>
+    /// <param name="frame">The COM object of the frame.</param>
+    public void CommitDirectFrame(WicFrameEncode frame)
+    {
+        var session = GetSession();
+        if (!ReferenceEquals(_openFrame, frame))
+        {
+            throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The frame does not belong to the encoder any more.");
+        }
+
+        _openFrame = null;
+        session.CommitDirect();
     }
 
     /// <summary>Forgets a frame that was released without being committed. Call under <see cref="SyncRoot"/>.</summary>
