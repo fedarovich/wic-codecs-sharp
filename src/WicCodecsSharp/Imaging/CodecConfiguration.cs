@@ -7,6 +7,10 @@ internal static class CodecConfiguration
 {
     private const long RetainedPoolBytes = 16L * 1024 * 1024;
 
+    private static readonly TimeSpan IdleTrimDelay = TimeSpan.FromSeconds(10);
+
+    private static readonly Timer s_trimTimer = new(static _ => TrimWhenIdle(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
     private static int s_liveObjects;
 
     /// <summary>Gets the configuration of decoders and encoders.</summary>
@@ -16,12 +20,28 @@ internal static class CodecConfiguration
     public static void AddObject() => Interlocked.Increment(ref s_liveObjects);
 
     /// <summary>
-    /// Counts the release of a codec object. When the last one goes away the buffers the library pooled are given back,
-    /// so an idle host process does not keep the working memory of the last image it opened.
+    /// Counts the release of a codec object. Some time after the last one went away, the buffers the library pooled are
+    /// given back, so an idle host process does not keep the working memory of the last image it opened. Not at once:
+    /// a host that opens one image after another (a folder of thumbnails) reuses the buffers.
     /// </summary>
     public static void RemoveObject()
     {
         if (Interlocked.Decrement(ref s_liveObjects) == 0)
+        {
+            try
+            {
+                s_trimTimer.Change(IdleTrimDelay, Timeout.InfiniteTimeSpan);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The process is shutting down
+            }
+        }
+    }
+
+    private static void TrimWhenIdle()
+    {
+        if (Volatile.Read(ref s_liveObjects) == 0)
         {
             ImageBufferPool.Trim();
         }
