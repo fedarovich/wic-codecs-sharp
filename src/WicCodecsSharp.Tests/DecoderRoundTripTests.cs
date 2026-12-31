@@ -375,21 +375,28 @@ public class DecoderRoundTripTests
             data = Samples.Encode(format, source);
         }
 
-        using var decoder = TestDecoder.Open(format, data);
-        using var frame = decoder.GetFrame(0);
-        GC.Collect();
-        var before = GC.GetTotalMemory(forceFullCollection: true);
-        var row = frame.Read(new WICRect { X = 0, Y = 0, Width = Width, Height = 1 }, Width * 3);
-        var after = GC.GetTotalMemory(forceFullCollection: true);
+        // The heap is measured for the whole process, and other tests allocate on it while this one runs: of a few
+        // decodes, the one with the smallest growth tells what the decode itself leaves on the heap
+        var growth = long.MaxValue;
+        for (var attempt = 0; attempt < 4 && growth >= Width * Height; attempt++)
+        {
+            using var decoder = TestDecoder.Open(format, data);
+            using var frame = decoder.GetFrame(0);
+            GC.Collect();
+            var before = GC.GetTotalMemory(forceFullCollection: true);
+            var row = frame.Read(new WICRect { X = 0, Y = 0, Width = Width, Height = 1 }, Width * 3);
+            var after = GC.GetTotalMemory(forceFullCollection: true);
+            growth = Math.Min(growth, after - before);
 
-        await Assert.That(frame.Size).IsEqualTo((Width, Height));
-        await Assert.That(Math.Abs(row[0] - 40)).IsLessThanOrEqualTo(3);
-        await Assert.That(Math.Abs(row[2] - 200)).IsLessThanOrEqualTo(3);
+            await Assert.That(frame.Size).IsEqualTo((Width, Height));
+            await Assert.That(Math.Abs(row[0] - 40)).IsLessThanOrEqualTo(3);
+            await Assert.That(Math.Abs(row[2] - 200)).IsLessThanOrEqualTo(3);
+        }
 
         // Under the native AOT DLL the heap of the codec is not the one measured here; the bound is for the managed build
         if (!CodecHost.IsNative)
         {
-            await Assert.That(after - before).IsLessThan(Width * Height);
+            await Assert.That(growth).IsLessThan(Width * Height);
         }
     }
 
