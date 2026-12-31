@@ -22,6 +22,11 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
 {
     private const double DefaultDpi = 96;
     private const int TransformRotate0 = 0;
+    private const int InterpolationNearestNeighbor = 0;
+    private const int InterpolationFant = 3;
+
+    /// <summary>The longest side of a thumbnail, in pixels.</summary>
+    internal const int ThumbnailSize = 256;
 
     private static readonly VtableSet s_vtables = VtableSet.Create(
         new ComInterfaceDefinition(WicGuids.IID_IWICBitmapFrameDecode, typeof(IWICBitmapFrameDecode), 11),
@@ -161,7 +166,33 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
     {
         ArgumentNullException.ThrowIfNull(thumbnail);
         *thumbnail = 0;
-        throw new WicException(HResults.WINCODEC_ERR_CODECNOTHUMBNAIL);
+        GetCore();
+
+        // The thumbnail is the frame, reduced by the scaler of WIC. The scaler asks the frame to decode at a reduced
+        // size where the format can, and nothing is decoded before the caller copies the pixels of the thumbnail.
+        // The scaler gives deep, floating-point and CMYK frames in a pixel format of its own
+        var source = CodecComWrappers.GetInterface(this, WicGuids.IID_IWICBitmapSource);
+        try
+        {
+            var longestSide = Math.Max(_description.Width, _description.Height);
+            if (longestSide <= ThumbnailSize)
+            {
+                *thumbnail = source;
+                source = 0;
+                return;
+            }
+
+            var width = Math.Max(1, (int)((long)_description.Width * ThumbnailSize / longestSide));
+            var height = Math.Max(1, (int)((long)_description.Height * ThumbnailSize / longestSide));
+            *thumbnail = CreateScaler(source, width, height);
+        }
+        finally
+        {
+            if (source != 0)
+            {
+                Marshal.Release(source);
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -321,6 +352,46 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
         }
 
         return _pixels;
+    }
+
+    private static nint CreateScaler(nint source, int width, int height)
+    {
+        var factory = ComRuntime.CreateFactory();
+        try
+        {
+            // Fant averages the pixels it leaves out. The scaler does not offer it for every pixel format
+            foreach (var mode in (ReadOnlySpan<int>)[InterpolationFant, InterpolationNearestNeighbor])
+            {
+                nint pointer;
+                factory.CreateBitmapScaler(&pointer);
+                var scaler = ComRuntime.Wrap<IWICBitmapScaler>(pointer);
+                var initialized = false;
+                try
+                {
+                    scaler.Initialize(source, (uint)width, (uint)height, mode);
+                    initialized = true;
+                    return pointer;
+                }
+                catch (Exception e) when (e is COMException or NotSupportedException or ArgumentException or InvalidOperationException)
+                {
+                    // The next mode is tried
+                }
+                finally
+                {
+                    ComRuntime.Release(scaler);
+                    if (!initialized)
+                    {
+                        Marshal.Release(pointer);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            ComRuntime.Release(factory);
+        }
+
+        throw new WicException(HResults.WINCODEC_ERR_CODECNOTHUMBNAIL, "WIC does not scale the pixel format of the frame.");
     }
 
     private nint[] GetMetadataReaders()

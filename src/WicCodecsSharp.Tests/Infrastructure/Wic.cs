@@ -193,6 +193,41 @@ internal sealed unsafe class TestFrame : IDisposable
         return pixels;
     }
 
+    /// <summary>Copies the thumbnail of the frame, converted by WIC to 32-bit BGRA.</summary>
+    public PixelBuffer ReadThumbnail()
+    {
+        nint thumbnail, converted;
+        Frame.GetThumbnail(&thumbnail);
+        try
+        {
+            var target = WicGuids.PixelFormat32bppBGRA;
+            WicException.ThrowIfFailed(ComRuntime.WICConvertBitmapSource(&target, thumbnail, &converted));
+        }
+        finally
+        {
+            Marshal.Release(thumbnail);
+        }
+
+        var source = ComRuntime.Attach<IWICBitmapSource>(converted);
+        try
+        {
+            uint width, height;
+            source.GetSize(&width, &height);
+            var stride = (int)width * 4;
+            var pixels = new byte[stride * (int)height];
+            fixed (byte* buffer = pixels)
+            {
+                source.CopyPixels(null, (uint)stride, (uint)pixels.Length, buffer);
+            }
+
+            return new PixelBuffer((int)width, (int)height, PixelFormat.Bgra32, pixels);
+        }
+        finally
+        {
+            ComRuntime.Release(source);
+        }
+    }
+
     /// <summary>Returns the ICC profile of the frame through a color context of WIC, or null.</summary>
     public byte[]? ReadColorProfile()
     {

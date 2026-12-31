@@ -276,11 +276,68 @@ public class DecoderFeatureTests
         var (own, ownPosition) = QueryCapability(pngDecoder, seekTo: 5);
         var (other, otherPosition) = QueryCapability(jpegDecoder, seekTo: 7);
 
-        // CanDecodeAllImages | CanEnumerateMetadata: not less than the decoders of Windows answer
-        await Assert.That(own).IsEqualTo(0xAu);
+        // CanDecodeAllImages | CanEnumerateMetadata | CanDecodeThumbnail: more than the decoders of Windows answer
+        await Assert.That(own).IsEqualTo(0x1Au);
         await Assert.That(ownPosition).IsEqualTo(5L);
         await Assert.That(other).IsEqualTo(0u);
         await Assert.That(otherPosition).IsEqualTo(7L);
+    }
+
+    [Test]
+    [MethodDataSource(typeof(DecoderRoundTripTests), nameof(DecoderRoundTripTests.PixelFormatCases))]
+    public async Task Frame_of_every_pixel_format_gives_a_thumbnail(string key, PixelFormat stored, PixelFormat decoded)
+    {
+        var format = Samples.Format(key);
+        using var gradient = Samples.Gradient(640, 400, alpha: PixelFormats.HasAlpha(stored));
+        using var source = Samples.Convert(gradient, stored);
+        var data = Samples.Encode(format, source);
+
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+        var thumbnail = frame.ReadThumbnail();
+
+        await Assert.That(frame.PixelFormat).IsEqualTo(decoded);
+        await Assert.That((thumbnail.Width, thumbnail.Height)).IsEqualTo((256, 160));
+        await Assert.That(thumbnail.Pixels.AsSpan().ContainsAnyExcept(thumbnail.Pixels[0])).IsTrue();
+    }
+
+    [Test]
+    [Arguments("Png")]
+    [Arguments("Jpeg")]
+    [Arguments("Qoi")]
+    public async Task Thumbnail_shows_the_whole_frame(string key)
+    {
+        // Red grows from left to right and green from top to bottom
+        var format = Samples.Format(key);
+        using var source = Samples.Gradient(1024, 512, alpha: false);
+        var data = Samples.Encode(format, source);
+
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+        var thumbnail = frame.ReadThumbnail();
+
+        await Assert.That((thumbnail.Width, thumbnail.Height)).IsEqualTo((256, 128));
+        foreach (var (x, y) in ((int, int)[])[(2, 2), (128, 64), (253, 125), (20, 110), (230, 15)])
+        {
+            var pixel = thumbnail.Pixels.AsSpan((y * thumbnail.Stride) + (x * 4), 4).ToArray();
+            await Assert.That(Math.Abs(pixel[2] - x)).IsLessThanOrEqualTo(6);
+            await Assert.That(Math.Abs(pixel[1] - (y * 255 / 127))).IsLessThanOrEqualTo(6);
+        }
+    }
+
+    [Test]
+    public async Task Frame_of_thumbnail_size_is_its_own_thumbnail()
+    {
+        var format = Samples.Format("Png");
+        var data = Samples.EncodeSample(format, 256, 100);
+
+        using var decoder = TestDecoder.Open(format, data);
+        using var frame = decoder.GetFrame(0);
+        var full = frame.Read();
+        var thumbnail = frame.ReadThumbnail();
+
+        await Assert.That((thumbnail.Width, thumbnail.Height)).IsEqualTo((256, 100));
+        await Assert.That(thumbnail.Pixels.AsSpan().SequenceEqual(full.Pixels)).IsTrue();
     }
 
     [Test]
