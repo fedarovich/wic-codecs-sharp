@@ -96,6 +96,12 @@ internal sealed class FormatDescriptor
     /// <summary>Gets a value indicating whether the format has a lossless mode.</summary>
     public bool SupportsLossless { get; init; }
 
+    /// <summary>
+    /// Gets a value indicating whether a file written with the default options is about as large as its pixels. The
+    /// encoder then knows how much it is going to write and gives the stream of the host that size at once.
+    /// </summary>
+    public bool StoresPixelsUncompressed { get; init; }
+
     /// <summary>Gets a value indicating whether the decoder can decode at a reduced size.</summary>
     public bool SupportsScaledDecode { get; init; }
 

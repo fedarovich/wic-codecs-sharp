@@ -11,6 +11,13 @@ namespace WicCodecsSharp.Interop;
 /// The stream keeps its own position and seeks the <c>IStream</c> before every access: the host is free to move the
 /// position of its stream between two calls into the codec. Written bytes stay in the buffer until it is full, until the
 /// position moves elsewhere, or until <see cref="Flush"/>; disposing the stream does not write them.
+/// <para>
+/// A memory stream of the host grows as it is written, and moves what it holds each time it grows: the stream of
+/// <c>CreateStreamOnHGlobal</c> by exactly what a write needs, so that 64 MB written in pieces take seconds. An encoder
+/// therefore sets <see cref="ReserveAhead"/>: the stream then gives the <c>IStream</c> twice the size of its data
+/// whenever the data reaches its end, or the size the encoder expects when it says so with
+/// <see cref="ExpectBytes"/>, and <see cref="TrimReservation"/> gives the <c>IStream</c> the size of its data back.
+/// </para>
 /// </remarks>
 internal sealed unsafe class BufferedComStream : Stream
 {
@@ -18,6 +25,10 @@ internal sealed unsafe class BufferedComStream : Stream
     private const uint StreamSeekCurrent = 1;
     private const uint StreamSeekEnd = 2;
     private const uint StatFlagNoName = 1;
+
+
+    // A stream that outgrows what was reserved gets at most this much more than it holds
+    private const long MaxReserveStep = 256 << 20;
 
     private readonly int _capacity;
     private readonly bool _canSeek;
@@ -32,7 +43,12 @@ internal sealed unsafe class BufferedComStream : Stream
     private long _bufferStart;
     private int _readLength;
     private int _writeLength;
+
+    // The length of the data, once known. _reserved is the size this class gave the IStream beyond its data, or -1:
+    // what lies between the two is not part of the stream. _expectedEnd is where an encoder expects its file to end.
     private long _length = -1;
+    private long _reserved = -1;
+    private long _expectedEnd;
 
     /// <summary>Initializes a new instance of the <see cref="BufferedComStream"/> class.</summary>
     /// <param name="pointer">The <c>IStream</c> pointer. A reference is added; the pointer of the caller is not consumed.</param>
@@ -75,29 +91,26 @@ internal sealed unsafe class BufferedComStream : Stream
     /// <inheritdoc />
     public override bool CanWrite => _stream is not null;
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the stream sizes the <c>IStream</c> ahead of the data written to it.
+    /// A host stream that cannot be sized grows by itself, as without the setting.
+    /// </summary>
+    public bool ReserveAhead { get; set; }
+
+    /// <summary>
+    /// Gets the size up to which the stream is not sized ahead, 1 MB unless set: a small file is not worth two more
+    /// calls into the host.
+    /// </summary>
+    public long ReserveThreshold { get; init; } = 1 << 20;
+
     /// <inheritdoc />
     public override long Length
     {
         get
         {
-            var stream = GetStream();
-            if (_length < 0)
-            {
-                STATSTG stat;
-                if (stream.Stat(&stat, StatFlagNoName) >= 0)
-                {
-                    _length = checked((long)stat.cbSize);
-                }
-                else
-                {
-                    ulong end;
-                    Check(stream.Seek(0, StreamSeekEnd, &end), HResults.WINCODEC_ERR_STREAMNOTAVAILABLE, "Seek");
-                    _length = checked((long)end);
-                }
-            }
-
             // Bytes still in the write buffer may lie beyond the end the IStream knows
-            return Math.Max(_length, _writeLength > 0 ? _bufferStart + _writeLength : 0);
+            var length = GetLength(GetStream());
+            return Math.Max(length, _writeLength > 0 ? _bufferStart + _writeLength : 0);
         }
     }
 
@@ -256,14 +269,43 @@ internal sealed unsafe class BufferedComStream : Stream
     public override void SetLength(long value)
     {
         var stream = GetStream();
-        FlushWrites(stream);
+        FlushWrites(stream, reserve: false);
         _readLength = 0;
         Check(stream.SetSize(checked((ulong)value)), HResults.WINCODEC_ERR_STREAMWRITE, "SetSize");
         _length = value;
+        _reserved = -1;
     }
 
-    /// <inheritdoc />
-    public override void Flush() => FlushWrites(GetStream());
+    /// <summary>Writes what is pending. Nothing is reserved for it: who flushes has reached an end.</summary>
+    public override void Flush() => FlushWrites(GetStream(), reserve: false);
+
+    /// <summary>
+    /// Tells the stream that about this many bytes are written next, from the current position: with
+    /// <see cref="ReserveAhead"/> the <c>IStream</c> gets room for them at once instead of growing step by step.
+    /// </summary>
+    /// <param name="count">The number of bytes; an estimate that should not be too low.</param>
+    public void ExpectBytes(long count)
+    {
+        GetStream();
+        _expectedEnd = count > long.MaxValue - _position ? long.MaxValue : Math.Max(_expectedEnd, _position + count);
+    }
+
+    /// <summary>
+    /// Writes what is pending and gives the <c>IStream</c> the size of its data back, where it was sized ahead. The
+    /// stream reserves nothing from here on.
+    /// </summary>
+    public void TrimReservation()
+    {
+        var stream = GetStream();
+        ReserveAhead = false;
+        FlushWrites(stream, reserve: false);
+        var reserved = _reserved;
+        _reserved = -1;
+        if (reserved > _length)
+        {
+            Check(stream.SetSize((ulong)_length), HResults.WINCODEC_ERR_STREAMWRITE, "SetSize");
+        }
+    }
 
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
@@ -271,6 +313,12 @@ internal sealed unsafe class BufferedComStream : Stream
         var stream = Interlocked.Exchange(ref _stream, null);
         if (disposing)
         {
+            if (stream is not null && _reserved > _length)
+            {
+                // An abandoned file: what was reserved for it goes back, and nobody is left to tell if that fails
+                _ = stream.SetSize((ulong)_length);
+            }
+
             ComRuntime.Release(stream);
         }
 
@@ -290,8 +338,66 @@ internal sealed unsafe class BufferedComStream : Stream
 
     private IStream GetStream() => _stream ?? throw new ObjectDisposedException(nameof(BufferedComStream));
 
+    // The length of the data in the IStream, without what is still in the write buffer
+    private long GetLength(IStream stream)
+    {
+        if (_length < 0)
+        {
+            STATSTG stat;
+            if (stream.Stat(&stat, StatFlagNoName) >= 0)
+            {
+                _length = checked((long)stat.cbSize);
+            }
+            else
+            {
+                ulong end;
+                Check(stream.Seek(0, StreamSeekEnd, &end), HResults.WINCODEC_ERR_STREAMNOTAVAILABLE, "Seek");
+                _length = checked((long)end);
+            }
+        }
+
+        return _length;
+    }
+
+    // Gives the IStream room for a write that ends beyond its size, and for what is likely to follow
+    private void Reserve(IStream stream, long end)
+    {
+        if (end <= ReserveThreshold || !_canSeek)
+        {
+            return;
+        }
+
+        var size = Math.Max(GetLength(stream), _reserved);
+        if (end <= size && _expectedEnd <= size)
+        {
+            return;
+        }
+
+        // What the encoder announced is taken at its word; a file that outgrows it, or that was not announced, gets
+        // twice what it holds
+        var wanted = end <= _expectedEnd ? _expectedEnd : end + Math.Min(end, MaxReserveStep);
+        if (stream.SetSize((ulong)wanted) < 0)
+        {
+            // The host cannot size its stream, or not this much: the stream grows by itself from here on
+            ReserveAhead = false;
+            return;
+        }
+
+        _reserved = wanted;
+    }
+
     private int ReadAt(IStream stream, long position, byte* destination, int count)
     {
+        if (_reserved >= 0)
+        {
+            // What was reserved beyond the data is not there to be read
+            count = (int)Math.Clamp(_length - position, 0, count);
+            if (count == 0)
+            {
+                return 0;
+            }
+        }
+
         if (_canSeek)
         {
             ulong moved;
@@ -315,8 +421,13 @@ internal sealed unsafe class BufferedComStream : Stream
         return total;
     }
 
-    private void WriteAt(IStream stream, long position, byte* source, int count)
+    private void WriteAt(IStream stream, long position, byte* source, int count, bool reserve = true)
     {
+        if (reserve && ReserveAhead)
+        {
+            Reserve(stream, position + count);
+        }
+
         if (_canSeek)
         {
             ulong moved;
@@ -343,13 +454,13 @@ internal sealed unsafe class BufferedComStream : Stream
         }
     }
 
-    private void FlushWrites(IStream stream)
+    private void FlushWrites(IStream stream, bool reserve = true)
     {
         if (_writeLength > 0)
         {
             var count = _writeLength;
             _writeLength = 0;
-            WriteAt(stream, _bufferStart, _buffer, count);
+            WriteAt(stream, _bufferStart, _buffer, count, reserve);
         }
     }
 }

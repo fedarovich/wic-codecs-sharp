@@ -113,6 +113,37 @@ internal unsafe partial interface IWICBitmapSource
     void CopyPixels(WICRect* rect, uint stride, uint bufferSize, byte* buffer);
 }
 
+/// <summary>WIC IWICBitmap: a bitmap source that keeps its pixels in memory and gives access to them.</summary>
+[GeneratedComInterface(ExceptionToUnmanagedMarshaller = typeof(WicExceptionMarshaller))]
+[Guid("00000121-a8f2-4877-ba0a-fd2b6645fb94")]
+internal unsafe partial interface IWICBitmap : IWICBitmapSource
+{
+    [PreserveSig]
+    int Lock(WICRect* rect, uint flags, nint* bitmapLock);
+
+    void SetPalette(nint palette);
+
+    void SetResolution(double dpiX, double dpiY);
+}
+
+/// <summary>WIC IWICBitmapLock: the access to a rectangle of an <see cref="IWICBitmap"/>, held until it is released.</summary>
+[GeneratedComInterface(ExceptionToUnmanagedMarshaller = typeof(WicExceptionMarshaller))]
+[Guid("00000123-a8f2-4877-ba0a-fd2b6645fb94")]
+internal unsafe partial interface IWICBitmapLock
+{
+    [PreserveSig]
+    int GetSize(uint* width, uint* height);
+
+    [PreserveSig]
+    int GetStride(uint* stride);
+
+    [PreserveSig]
+    int GetDataPointer(uint* bufferSize, byte** data);
+
+    [PreserveSig]
+    int GetPixelFormat(Guid* pixelFormat);
+}
+
 /// <summary>WIC IWICBitmapFrameDecode.</summary>
 [GeneratedComInterface(ExceptionToUnmanagedMarshaller = typeof(WicExceptionMarshaller))]
 [Guid("3B16811B-6A43-4ec9-A813-3D930C13B940")]
