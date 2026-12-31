@@ -1,0 +1,4 @@
+; The x64 half of the ARM64X forwarder: emulated x64 processes get the x64 codec DLL.
+EXPORTS
+    DllGetClassObject = WicCodecsSharp_x64.DllGetClassObject
+    DllCanUnloadNow = WicCodecsSharp_x64.DllCanUnloadNow
