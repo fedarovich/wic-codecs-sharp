@@ -42,7 +42,7 @@ internal static class ReadmeWriter
         text.AppendLine();
         text.AppendLine("| | GUID |");
         text.AppendLine("|---|---|");
-        text.AppendLine(CultureInfo.InvariantCulture, $"| Vendor (`VendorGUID` of every codec) | `{RegistrationModel.Braces(FormatRegistry.VendorGuid)}` |");
+        text.AppendLine(CultureInfo.InvariantCulture, $"| Vendor (`Vendor` of every codec) | `{RegistrationModel.Braces(FormatRegistry.VendorGuid)}` |");
         text.AppendLine(CultureInfo.InvariantCulture, $"| ETW provider of the log | `{RegistrationModel.Braces(CodecEventSource.ProviderId)}` |");
         text.AppendLine();
         text.AppendLine("| Format | Decoder CLSID | Encoder CLSID | Container format |");
