@@ -6,7 +6,8 @@
 
       Platform            x86, x64 or arm64 (pass it as -p:Platform)
       NoHeicSupport       true for the flavor without HEIC
-      CodecBinRoot        the directory with the published DLLs: <arch>\WicCodecsSharp.dll, arm64x\WicCodecsSharp.dll
+      CodecBinRoot        the directory with the published DLLs: <arch>\WicCodecsSharp.dll, arm64x\WicCodecsSharp.dll,
+                          and for the x64 installer x64-loader\ with the loader and the two builds of the x64 codec
       GeneratedWxs        the output of "WicCodecsSharp.RegGen wxs"
       AcceptEula          WiX 7 only builds once its licence (the Open Source Maintenance Fee EULA) is accepted:
                           https://docs.firegiant.com/wix/osmf/. This project does not accept it for you. Accept it once
@@ -39,6 +40,7 @@
   <Target Name="CheckInstallerInputs" BeforeTargets="CoreCompile">
     <Error Condition="!Exists('$(GeneratedWxs)')" Text="$(GeneratedWxs) does not exist: run build.ps1, or WicCodecsSharp.RegGen wxs." />
     <Error Condition="!Exists('$(CodecBinRoot)\x86\WicCodecsSharp.dll')" Text="The published codec DLLs were not found under $(CodecBinRoot): run build.ps1." />
+    <Error Condition="'$(InstallerPlatform)' == 'x64' and !Exists('$(CodecBinRoot)\x64-loader\WicCodecsSharp_x64_avx2.dll')" Text="The loader of the x64 codec was not found under $(CodecBinRoot)\x64-loader: run build.ps1." />
   </Target>
 
 </Project>

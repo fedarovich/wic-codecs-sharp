@@ -19,6 +19,8 @@ env:
 jobs:
   # Builds everything, runs the tests with the JIT, then publishes the codec with native AOT and runs the same tests
   # against the native DLL. The tests are published self-contained, so no shared runtime of the architecture is needed.
+  # The x64 codec is installed as a loader with two builds of the codec (src/WicCodecsSharp.Loader): the loader is
+  # checked, and the tests run once more through it, which on a runner with AVX2 is the build for AVX2.
   test:
     name: Test ${{ matrix.arch }} ${{ matrix.flavor }}
     runs-on: ${{ matrix.os }}
@@ -66,11 +68,38 @@ jobs:
         env:
           WICCODECSSHARP_NATIVE_DLL: ${{ github.workspace }}\artifacts\native\WicCodecsSharp.dll
 
+      - name: Publish the codec for AVX2 and build the loader
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -p:IlcInstructionSet=x86-64-v3 -p:NoHeicSupport=${{ env.NO_HEIC }} -o artifacts/native-avx2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./src/WicCodecsSharp.Loader/build-loader.ps1 -OutputDirectory artifacts/loader -Codec artifacts/native/WicCodecsSharp.dll -Avx2Codec artifacts/native-avx2/WicCodecsSharp.dll
+
+      - name: Check the loader
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: ./src/WicCodecsSharp.Loader/test-loader.ps1 -Loader artifacts/loader/WicCodecsSharp.dll
+
+      - name: Test (loader)
+        if: matrix.arch == 'x64'
+        run: ./artifacts/tests/WicCodecsSharp.Tests.exe
+        env:
+          WICCODECSSHARP_NATIVE_DLL: ${{ github.workspace }}\artifacts\loader\WicCodecsSharp.dll
+
       - name: Upload the codec
         uses: actions/upload-artifact@v4
         with:
           name: codec-${{ matrix.flavor }}-${{ matrix.arch }}
           path: artifacts/native/WicCodecsSharp.dll
+          if-no-files-found: error
+
+      - name: Upload the loader and its codecs
+        if: matrix.arch == 'x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: codec-${{ matrix.flavor }}-x64-loader
+          path: artifacts/loader/*.dll
           if-no-files-found: error
 
   # Builds the installers. WiX Toolset 7 only builds once its licence, the Open Source Maintenance Fee EULA

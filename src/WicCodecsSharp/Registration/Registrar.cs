@@ -23,9 +23,18 @@ internal static unsafe class Registrar
     private const string ClassesKey = @"Software\Classes";
 
     /// <summary>Registers the selected codecs of this DLL.</summary>
-    public static void RegisterModule()
+    /// <param name="registeredPath">
+    /// The full path of the DLL applications load to get the codecs, where that is not this DLL but one that hands it
+    /// out; <see langword="null"/> registers this DLL.
+    /// </param>
+    public static void RegisterModule(string? registeredPath = null)
     {
-        var modulePath = GetModulePath();
+        if (registeredPath is not null && !Path.IsPathFullyQualified(registeredPath))
+        {
+            throw new WicException(HResults.E_INVALIDARG, "The path of the DLL to register is not a full path.");
+        }
+
+        var modulePath = registeredPath ?? GetModulePath();
         var formats = SelectFormats(Environment.GetEnvironmentVariable(FormatsVariable));
         using var classes = OpenClasses(out var scope);
         Register(classes, modulePath, formats, shellIntegration: true);

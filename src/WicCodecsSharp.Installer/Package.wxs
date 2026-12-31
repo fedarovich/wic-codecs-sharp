@@ -90,8 +90,18 @@
         <File Id="CodecX64" Name="WicCodecsSharp_x64.dll" Source="$(CodecBinRoot)\x64\WicCodecsSharp.dll" />
       </Component>
       <?else?>
+      <!--
+        The registered DLL is a loader that looks at the processor and loads one of two builds of the x64 codec: the
+        build for processors with AVX2 is faster, and it does not run on a processor without.
+      -->
       <Component>
-        <File Id="CodecNative" Source="$(CodecBinRoot)\x64\WicCodecsSharp.dll" />
+        <File Id="CodecNative" Source="$(CodecBinRoot)\x64-loader\WicCodecsSharp.dll" />
+      </Component>
+      <Component>
+        <File Id="CodecX64" Source="$(CodecBinRoot)\x64-loader\WicCodecsSharp_x64.dll" />
+      </Component>
+      <Component>
+        <File Id="CodecX64Avx2" Source="$(CodecBinRoot)\x64-loader\WicCodecsSharp_x64_avx2.dll" />
       </Component>
       <?endif?>
       <Component Directory="X86FOLDER">

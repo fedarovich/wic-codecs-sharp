@@ -8,7 +8,8 @@ and save it, and Explorer shows thumbnails of the files.
 The codecs are written in C# on [Meziantou.Framework.Imaging](https://www.nuget.org/packages/Meziantou.Framework.Imaging),
 a managed imaging library, and compiled with .NET native AOT into one self-contained `WicCodecsSharp.dll` per processor
 architecture (x86, x64, ARM64). The DLL needs no .NET runtime on the machine. COM interop is source generated; there
-is no reflection and no runtime code generation.
+is no reflection and no runtime code generation. On x64 the codec comes in two builds, one of them for
+[processors with AVX2](#processors-with-avx2), and each machine gets the build for its processor.
 
 - [Formats](#formats)
 - [Install](#install)
@@ -83,7 +84,7 @@ Download the MSI for your system from the [releases](https://github.com/fedarovi
 
 | Package | For | Contains |
 |---|---|---|
-| `WicCodecsSharp-<version>-x64.msi` | 64-bit Windows on Intel/AMD | x64 and x86 codecs |
+| `WicCodecsSharp-<version>-x64.msi` | 64-bit Windows on Intel/AMD | x64 codec in two builds with their [loader](#processors-with-avx2), x86 codec |
 | `WicCodecsSharp-<version>-arm64.msi` | Windows on ARM | ARM64, x64 and x86 codecs |
 | `WicCodecsSharp-<version>-x86.msi` | 32-bit Windows | x86 codec |
 | `WicCodecsSharp-NoHeic-<version>-<arch>.msi` | the same, without HEIC | |
@@ -150,6 +151,33 @@ regsvr32 /u WicCodecsSharp.dll
 `regsvr32 /u` removes the registration of every format, for the user and (when elevated) for the machine. Use the
 `regsvr32.exe` of the architecture of the DLL (`%WinDir%\SysWOW64\regsvr32.exe` for the x86 DLL on 64-bit Windows), and
 register each architecture you need: 64-bit and 32-bit applications have separate registrations.
+
+For x64, [`build.ps1`](#build) writes the three files of the next section to `artifacts/<flavor>/bin/x64-loader`.
+Copy them together and register `WicCodecsSharp.dll`, the loader: the registration then names the loader, whichever
+build it loaded. A single published DLL registers itself in the same way and needs no loader.
+
+### Processors with AVX2
+
+Native AOT chooses the instructions of a processor when a DLL is compiled, where the JIT compiler chooses them on the
+machine it runs on. A DLL for every x64 processor leaves the AVX2 code of the imaging library unused; a DLL compiled
+for AVX2 ends the process that loads it on a processor without. The x64 installer therefore installs three files:
+
+| File | |
+|---|---|
+| `WicCodecsSharp.dll` | The loader, 5 KB of C: the DLL that is registered. At the first call it looks at the processor and loads one of the other two from its own folder. |
+| `WicCodecsSharp_x64_avx2.dll` | The codec for processors of the level x86-64-v3: AVX2, with AVX, BMI1, BMI2, FMA, F16C, LZCNT and MOVBE. Intel has it since Haswell (2013), AMD since Excavator (2015); Intel Pentium, Celeron and Atom processors got it years later. |
+| `WicCodecsSharp_x64.dll` | The codec for every x64 processor. |
+
+The loader takes the build for AVX2 when the processor has every one of these instructions and Windows saves the
+registers they use; otherwise, and when that file is missing, it takes the other. The environment variable
+`WICCODECSSHARP_NO_AVX2=1` makes it take the build for every processor, to compare the two or to rule one out.
+
+What the build for AVX2 gains, at 1024² on the machine of the [benchmark results](#benchmark-results): JPEG encodes
+in 27 percent less time and decodes in 19 percent less; BMP and TGA decode in 19 percent less; DNG, HEIC and JPEG 2000
+gain 9 to 15 percent; decoding AVIF, WebP, OpenEXR and PNG and encoding JPEG XL and WebP gain around 6. Encoding PNG,
+TIFF, QOI, AVIF and HEIC does not change, and decoding PSD takes 9 percent longer.
+
+The x86 codec and the x64 codec of the ARM64 installer, which runs emulated, are built for every processor only.
 
 ## Use
 
@@ -622,7 +650,7 @@ Requirements:
 | `-Architecture` | Installers to build: `x86`, `x64`, `arm64` (several allowed). The x64 installer also needs the x86 DLL, the ARM64 installer all three, and they are published too. |
 | `-NoHeic` | Builds the flavor without HEIC. |
 | `-Version` | Version of the DLLs and of the installer. |
-| `-SkipInstaller` | Publishes the DLLs only: `artifacts/<flavor>/bin/<arch>/WicCodecsSharp.dll`. |
+| `-SkipInstaller` | Publishes the DLLs only: `artifacts/<flavor>/bin/<arch>/WicCodecsSharp.dll`, and for x64 also `bin/x64-loader` with the loader and the two builds it chooses from. |
 | `-AcceptWixEula` | States that you accept the WiX 7 licence. |
 
 A single DLL without the script:
@@ -636,18 +664,16 @@ dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -o
 imaging library are left out of the DLL: the decoder through the feature switch of the library, the encoder through
 `src/WicCodecsSharp/NoHeic.Substitutions.xml`. The publish fails if the native binary still contains either.
 
-**For processors with AVX2.** Native AOT chooses the instruction set when the DLL is built, where the JIT compiler
-chooses it on the machine it runs on. The DLLs are built for a baseline every supported processor has, which leaves
-the AVX2 code of the imaging library unused. Built with `-p:IlcInstructionSet=x86-64-v3`, the x64 DLL is faster for
-some formats, measured at 1024² on the machine of the [benchmark results](#benchmark-results): JPEG encodes in 27
-percent less time and decodes in 19 percent less; BMP and TGA decode in 19 percent less; DNG, HEIC and JPEG 2000 gain
-9 to 15 percent; decoding AVIF, WebP, OpenEXR and PNG and encoding JPEG XL and WebP gain around 6. Encoding PNG, TIFF,
-QOI, AVIF and HEIC does not change, and decoding PSD takes 9 percent longer. Such a DLL must only be installed on
-processors with AVX2 (Intel Haswell, AMD Excavator, or later; Intel Pentium, Celeron and Atom processors got AVX2
-years after that). The installers are built without it.
+**For processors with AVX2.** `build.ps1` publishes the x64 codec a second time with
+`-p:IlcInstructionSet=x86-64-v3` and builds the [loader](#processors-with-avx2) with the C compiler of Visual Studio.
+By hand:
 
 ```powershell
-dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -p:IlcInstructionSet=x86-64-v3 -o artifacts/dll
+dotnet publish src/WicCodecsSharp/WicCodecsSharp.csproj -c Release -r win-x64 -p:IlcInstructionSet=x86-64-v3 -o artifacts/dll-avx2
+```
+
+```powershell
+./src/WicCodecsSharp.Loader/build-loader.ps1 -OutputDirectory artifacts/loader -Codec artifacts/dll/WicCodecsSharp.dll -Avx2Codec artifacts/dll-avx2/WicCodecsSharp.dll
 ```
 
 The repository:
@@ -659,6 +685,7 @@ The repository:
 | `src/WicCodecsSharp.Benchmarks` | Benchmarks (BenchmarkDotNet). |
 | `src/WicCodecsSharp.RegGen` | Generates the registration of the installer (`wxs`) and the tables of this README (`readme`, `check`). |
 | `src/WicCodecsSharp.Installer` | The WiX installer. |
+| `src/WicCodecsSharp.Loader` | The loader of the x64 codec (C, no runtime library): looks at the processor and loads the build of the codec for it. `test-loader.ps1` checks it. |
 | `src/WicCodecsSharp.Forwarder` | The ARM64X forwarder of the ARM64 installer: ARM64 and emulated x64 applications share one registration, and the forwarder gives each the DLL of its architecture. |
 | `.github/workflows` | `ci.yml` builds and tests every architecture and flavor; `release.yml` builds the six installers for a tag `v<version>` and attaches them to a GitHub release. Both build installers only when the repository variable `WIX_ACCEPT_EULA` is `wix7`. |
 
@@ -681,6 +708,17 @@ The same tests against a published native AOT DLL (use `-a x86` with an x86 DLL)
 
 ```powershell
 $env:WICCODECSSHARP_NATIVE_DLL = "$PWD\artifacts\heic\bin\x64\WicCodecsSharp.dll"; dotnet run --project src/WicCodecsSharp.Tests
+```
+
+Through the loader of the x64 codec, which runs them against the build for the processor of the machine, and the
+checks of the loader itself: the build it chooses, and that `regsvr32` registers the loader.
+
+```powershell
+$env:WICCODECSSHARP_NATIVE_DLL = "$PWD\artifacts\heic\bin\x64-loader\WicCodecsSharp.dll"; dotnet run --project src/WicCodecsSharp.Tests
+```
+
+```powershell
+./src/WicCodecsSharp.Loader/test-loader.ps1 -Loader artifacts/heic/bin/x64-loader/WicCodecsSharp.dll
 ```
 
 The benchmarks measure decoding and encoding of every format at 256², 1024² and 4096² pixels, with allocations:
@@ -720,26 +758,27 @@ by the time left of it: below 1 the codec is faster.
 
 #### Against the codecs of Windows
 
-The codec is the native AOT DLL, as installed. Both decoders are driven through the same COM calls.
+The codec is the native AOT DLL as the x64 installer installs it: on this machine the loader takes the build for
+[processors with AVX2](#processors-with-avx2). Both decoders are driven through the same COM calls.
 
 Decoding:
 
 | Format | 256² Windows | 256² codec | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
 |---|---:|---:|---:|---:|---:|---:|
-| Bmp | 60.2 µs | 96.3 µs (1.60×) | 316 µs | 715 µs (2.26×) | 7.23 ms | 13.5 ms (1.86×) |
-| Gif | 220 µs | 370 µs (1.68×) | 1.95 ms | 3.74 ms (1.91×) | 35.5 ms | 69.5 ms (1.96×) |
-| Jpeg | 196 µs | 326 µs (1.67×) | 2.48 ms | 4.21 ms (1.70×) | 37.2 ms | 57.7 ms (1.55×) |
-| Png | 559 µs | 412 µs (0.74×) | 8.46 ms | 5.00 ms (0.59×) | 114 ms | 71.8 ms (0.63×) |
-| Tiff | 810 µs | 753 µs (0.93×) | 9.86 ms | 9.60 ms (0.97×) | 150 ms | 159 ms (1.06×) |
+| Bmp | 60.3 µs | 87.1 µs (1.44×) | 286 µs | 560 µs (1.96×) | 7.47 ms | 12.1 ms (1.63×) |
+| Gif | 217 µs | 360 µs (1.66×) | 1.96 ms | 3.48 ms (1.78×) | 35.6 ms | 68.8 ms (1.93×) |
+| Jpeg | 194 µs | 268 µs (1.39×) | 2.48 ms | 3.24 ms (1.31×) | 37.2 ms | 49.4 ms (1.33×) |
+| Png | 558 µs | 334 µs (0.60×) | 8.46 ms | 4.70 ms (0.56×) | 114 ms | 69.0 ms (0.61×) |
+| Tiff | 807 µs | 709 µs (0.88×) | 9.87 ms | 9.17 ms (0.93×) | 150 ms | 175 ms (1.17×) |
 
 Encoding:
 
 | Format | 256² Windows | 256² codec | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
 |---|---:|---:|---:|---:|---:|---:|
-| Bmp | 38.3 µs | 123 µs (3.21×) | 625 µs | 1.10 ms (1.77×) | 11.7 ms | 13.9 ms (1.19×) |
-| Jpeg | 186 µs | 609 µs (3.27×) | 2.49 ms | 7.78 ms (3.12×) | 40.7 ms | 126 ms (3.10×) |
-| Png | 4.17 ms | 4.63 ms (1.11×) | 55.7 ms | 106 ms (1.90×) | 682 ms | 1.81 s (2.66×) |
-| Tiff | 1.87 ms | 4.72 ms (2.53×) | 28.5 ms | 62.0 ms (2.17×) | 421 ms | 920 ms (2.18×) |
+| Bmp | 38.5 µs | 125 µs (3.24×) | 617 µs | 1.08 ms (1.75×) | 11.7 ms | 14.1 ms (1.20×) |
+| Jpeg | 186 µs | 487 µs (2.62×) | 2.50 ms | 5.73 ms (2.30×) | 40.7 ms | 93.1 ms (2.29×) |
+| Png | 4.17 ms | 4.62 ms (1.11×) | 55.8 ms | 105 ms (1.89×) | 685 ms | 1.79 s (2.61×) |
+| Tiff | 1.87 ms | 4.73 ms (2.52×) | 28.5 ms | 62.6 ms (2.20×) | 424 ms | 923 ms (2.18×) |
 
 Each encoder writes with its own defaults, so the files differ in size and the times do not compare like for like.
 GIF is not in the encoding table: the GIF encoder of Windows only takes indexed pixels with a palette the application
@@ -751,9 +790,9 @@ encoders on the streams applications use:
 
 | Stream | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
 |---|---:|---:|---:|---:|
-| Memory (`SHCreateMemStream`) | 639 µs | 1.06 ms (1.65×) | 11.9 ms | 14.6 ms (1.23×) |
-| Global memory (`CreateStreamOnHGlobal`) | 594 µs | 1.34 ms (2.26×) | 10.1 ms | 12.2 ms (1.21×) |
-| File (`SHCreateStreamOnFileEx`) | 5.94 ms | 2.33 ms (0.39×) | 54.6 ms | 24.4 ms (0.45×) |
+| Memory (`SHCreateMemStream`) | 617 µs | 1.07 ms (1.74×) | 11.6 ms | 14.6 ms (1.26×) |
+| Global memory (`CreateStreamOnHGlobal`) | 599 µs | 1.17 ms (1.95×) | 9.97 ms | 12.4 ms (1.24×) |
+| File (`SHCreateStreamOnFileEx`) | 5.71 ms | 2.16 ms (0.38×) | 53.4 ms | 23.3 ms (0.44×) |
 
 The codec gives the stream the size of the file before it writes the pixels (see [Memory and limits](#memory-and-limits)).
 

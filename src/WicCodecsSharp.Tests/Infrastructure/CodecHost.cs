@@ -15,6 +15,9 @@ internal static unsafe class CodecHost
 
     private static readonly delegate* unmanaged[Stdcall]<Guid*, Guid*, nint*, int> s_getClassObject = LoadNative();
 
+    /// <summary>Gets the full path of the native DLL the tests run against, or <see langword="null"/> for the managed build.</summary>
+    public static string? NativePath { get; private set; }
+
     /// <summary>Gets a value indicating whether the tests run against the native AOT DLL.</summary>
     public static bool IsNative => s_getClassObject is not null;
 
@@ -70,7 +73,8 @@ internal static unsafe class CodecHost
             return null;
         }
 
-        var library = NativeLibrary.Load(Path.GetFullPath(path));
+        NativePath = Path.GetFullPath(path);
+        var library = NativeLibrary.Load(NativePath);
         return (delegate* unmanaged[Stdcall]<Guid*, Guid*, nint*, int>)NativeLibrary.GetExport(library, "DllGetClassObject");
     }
 }
