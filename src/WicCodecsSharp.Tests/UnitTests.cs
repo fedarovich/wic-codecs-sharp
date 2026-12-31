@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using Meziantou.Framework.Imaging;
 using WicCodecsSharp.Formats;
 using WicCodecsSharp.Imaging;
@@ -114,5 +115,87 @@ public class UnitTests
         var limits = CodecConfiguration.Default.Limits;
 
         await Assert.That(limits.MaxFramePixels).IsGreaterThanOrEqualTo(100_000_000L);
+    }
+
+    [Test]
+    [Arguments(null, null, null, 8, 16, 8)]
+    [Arguments(null, null, null, 4, 8, 4)]
+    [Arguments(null, null, null, 6, 6, 6)]
+    [Arguments(null, null, null, 2, 2, 2)]
+    [Arguments(null, null, null, 1, 2, 1)]
+    [Arguments(null, null, null, 16, 32, 8)]
+    [Arguments(null, null, null, 24, 32, 8)]
+    [Arguments(null, null, null, 8, 4, 4)]
+    [Arguments(null, null, null, 0, 16, 8)]
+    [Arguments(null, null, null, 0, 4, 2)]
+    [Arguments(null, null, null, 0, 1, 1)]
+    [Arguments(null, null, null, 4, 0, 1)]
+    public async Task Threads_default_to_one_per_core_up_to_eight(string? environment, object? user, object? machine, int cores, int processors, int expected)
+    {
+        await Assert.That(CodecSettings.ResolveThreads(environment, user, machine, cores, processors)).IsEqualTo(expected);
+    }
+
+    [Test]
+    [Arguments("1", 4, 6, 1)]
+    [Arguments("12", 4, 6, 12)]
+    [Arguments(" 3 ", null, null, 3)]
+    [Arguments("64", null, null, 16)]
+    [Arguments("0", 4, 6, 8)]
+    [Arguments("-1", 4, 6, 8)]
+    [Arguments("many", 4, 6, 4)]
+    [Arguments("", 4, 6, 4)]
+    [Arguments(null, 4, 6, 4)]
+    [Arguments(null, "5", 6, 5)]
+    [Arguments(null, 0, 6, 8)]
+    [Arguments(null, null, 6, 6)]
+    [Arguments(null, null, "2", 2)]
+    [Arguments(null, 1.5, 6, 6)]
+    public async Task Threads_follow_the_environment_then_the_user_then_the_machine(string? environment, object? user, object? machine, int expected)
+    {
+        await Assert.That(CodecSettings.ResolveThreads(environment, user, machine, cores: 8, processors: 16)).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Thread_setting_is_read_from_the_registry_as_a_number_or_as_text()
+    {
+        // A scratch key of the current user stands for HKEY_CURRENT_USER or HKEY_LOCAL_MACHINE
+        var path = $@"Software\WicCodecsSharp.Tests\{Guid.NewGuid():N}";
+        using var root = Registry.CurrentUser.CreateSubKey(path, writable: true);
+        try
+        {
+            var missing = CodecSettings.ReadSetting(root, CodecSettings.ThreadsValue);
+            using var settings = root.CreateSubKey(CodecSettings.SettingsKey, writable: true);
+            settings.SetValue(CodecSettings.ThreadsValue, 3, RegistryValueKind.DWord);
+            var number = CodecSettings.ReadSetting(root, CodecSettings.ThreadsValue);
+            settings.SetValue(CodecSettings.ThreadsValue, "5", RegistryValueKind.String);
+            var text = CodecSettings.ReadSetting(root, CodecSettings.ThreadsValue);
+            settings.SetValue(CodecSettings.ThreadsValue, 6L, RegistryValueKind.QWord);
+            var large = CodecSettings.ReadSetting(root, CodecSettings.ThreadsValue);
+            settings.SetValue(CodecSettings.ThreadsValue, new byte[] { 2 }, RegistryValueKind.Binary);
+            var other = CodecSettings.ReadSetting(root, CodecSettings.ThreadsValue);
+
+            await Assert.That(missing).IsNull();
+            await Assert.That(CodecSettings.ResolveThreads(null, missing, null, cores: 8, processors: 16)).IsEqualTo(8);
+            await Assert.That(CodecSettings.ResolveThreads(null, number, null, cores: 8, processors: 16)).IsEqualTo(3);
+            await Assert.That(CodecSettings.ResolveThreads(null, null, text, cores: 8, processors: 16)).IsEqualTo(5);
+            await Assert.That(CodecSettings.ResolveThreads(null, large, null, cores: 8, processors: 16)).IsEqualTo(6);
+            await Assert.That(CodecSettings.ResolveThreads(null, other, number, cores: 8, processors: 16)).IsEqualTo(3);
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Test]
+    public async Task Codecs_use_the_number_of_threads_of_the_settings()
+    {
+        // The tests set the environment variable before the first codec object is created (TestSetup)
+        var threads = CodecConfiguration.Default.MaxDegreeOfParallelism;
+        var expected = CodecSettings.ResolveThreads(Environment.GetEnvironmentVariable(CodecSettings.ThreadsVariable), user: null, machine: null, cores: 0, Environment.ProcessorCount);
+
+        await Assert.That(Environment.GetEnvironmentVariable(CodecSettings.ThreadsVariable)).IsNotNull();
+        await Assert.That(threads).IsEqualTo(CodecSettings.Threads);
+        await Assert.That(threads).IsEqualTo(expected);
     }
 }

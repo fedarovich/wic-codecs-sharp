@@ -60,6 +60,32 @@ internal sealed unsafe class TestDecoder : IDisposable
         }
     }
 
+    /// <summary>Creates the decoder of a format and initializes it on a stream, which the decoder object takes over.</summary>
+    public static TestDecoder Open(FormatDescriptor format, nint stream)
+    {
+        TestDecoder decoder;
+        try
+        {
+            decoder = new TestDecoder(format, stream, CodecHost.CreateInstance(format.DecoderClsid, WicGuids.IID_IWICBitmapDecoder));
+        }
+        catch
+        {
+            Marshal.Release(stream);
+            throw;
+        }
+
+        try
+        {
+            decoder.Decoder.Initialize(stream, 0);
+            return decoder;
+        }
+        catch
+        {
+            decoder.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Creates the decoder of a format without initializing it.</summary>
     public static TestDecoder Create(FormatDescriptor format, ReadOnlySpan<byte> data)
     {

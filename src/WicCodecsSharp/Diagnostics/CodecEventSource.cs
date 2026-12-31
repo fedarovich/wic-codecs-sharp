@@ -51,6 +51,16 @@ internal sealed unsafe partial class CodecEventSource
     /// <returns><see langword="true"/> when events are collected.</returns>
     public bool IsEnabled() => IsEnabled(LevelInformational);
 
+    /// <summary>The settings of the codecs were read, when the first codec object of the process was created.</summary>
+    /// <param name="threads">The number of threads an image is decoded or encoded on.</param>
+    public void Configured(int threads)
+    {
+        if (IsEnabled(LevelInformational))
+        {
+            Write(LevelInformational, $"Codecs configured: {threads} thread(s) per image");
+        }
+    }
+
     /// <summary>A codec object was created by the class factory.</summary>
     /// <param name="format">The image format.</param>
     /// <param name="kind">"Decoder" or "Encoder".</param>

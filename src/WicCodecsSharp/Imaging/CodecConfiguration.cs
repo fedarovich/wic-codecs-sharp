@@ -1,4 +1,5 @@
 using Meziantou.Framework.Imaging;
+using WicCodecsSharp.Diagnostics;
 
 namespace WicCodecsSharp.Imaging;
 
@@ -58,8 +59,13 @@ internal static class CodecConfiguration
         var defaults = ImageResourceLimits.Default;
         var physical = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
         var budget = physical > 0 ? physical / 2 : defaults.MaxLiveAllocationBytes;
+        CodecEventSource.Log.Configured(CodecSettings.Threads);
         return new ImageConfiguration
         {
+            // The formats that split their work give the same pixels and the same bytes whatever the number of threads.
+            // The streams of the caller are only used on the thread that called the codec
+            MaxDegreeOfParallelism = CodecSettings.Threads,
+
             // What browsers and the reference decoders accept, a system codec accepts
             DecodingStrictness = DecodingStrictness.Lenient,
             Limits = new ImageResourceLimits
