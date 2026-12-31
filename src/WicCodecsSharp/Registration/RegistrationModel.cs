@@ -140,7 +140,8 @@ internal static class RegistrationModel
         entries.Add(new RegistryEntry(key, "Description", RegistryValueType.String, friendlyName));
         entries.Add(new RegistryEntry(key, "FriendlyName", RegistryValueType.String, friendlyName));
         entries.Add(new RegistryEntry(key, "ContainerFormat", RegistryValueType.String, Braces(format.ContainerFormat)));
-        entries.Add(new RegistryEntry(key, "VendorGUID", RegistryValueType.String, Braces(FormatRegistry.VendorGuid)));
+        // WIC reads the vendor from the value "Vendor"; IWICComponentInfo::GetVendorGUID only names the method
+        entries.Add(new RegistryEntry(key, "Vendor", RegistryValueType.String, Braces(FormatRegistry.VendorGuid)));
         entries.Add(new RegistryEntry(key, "FileExtensions", RegistryValueType.String, string.Join(',', format.FileExtensions)));
         entries.Add(new RegistryEntry(key, "MimeTypes", RegistryValueType.String, string.Join(',', format.MimeTypes)));
         entries.Add(new RegistryEntry(key, "Version", RegistryValueType.String, CodecVersion));

@@ -14,6 +14,9 @@ public class RegistrationTests
 {
     private const string ModulePath = @"C:\Codecs\WicCodecsSharp.dll";
 
+    /// <summary>The vendor GUID of the codecs of Microsoft.</summary>
+    private static readonly Guid Microsoft = new("F0E749CA-EDEF-4589-A73A-EE0E626A2A2B");
+
     [Test]
     public async Task Default_selection_leaves_the_formats_of_windows_alone()
     {
@@ -61,7 +64,8 @@ public class RegistrationTests
             await Assert.That(Read(classes, $@"{decoder}\InprocServer32", null)).IsEqualTo(ModulePath);
             await Assert.That(Read(classes, $@"{decoder}\InprocServer32", "ThreadingModel")).IsEqualTo("Both");
             await Assert.That(Read(classes, decoder, "ContainerFormat")).IsEqualTo(RegistrationModel.Braces(qoi.ContainerFormat));
-            await Assert.That(Read(classes, decoder, "VendorGUID")).IsEqualTo("{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}");
+            await Assert.That(Read(classes, decoder, "Vendor")).IsEqualTo("{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}");
+            await Assert.That(Read(classes, encoder, "Vendor")).IsEqualTo("{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}");
             await Assert.That(Read(classes, decoder, "FileExtensions")).IsEqualTo(".qoi");
             await Assert.That(Read(classes, decoder, "MimeTypes")).IsNotNull();
             await Assert.That(Read(classes, $@"{decoder}\Patterns\0", "Position")).IsEqualTo(0);
@@ -152,6 +156,45 @@ public class RegistrationTests
         {
             await Assert.That(((byte[])masks[i].Value!).Length).IsEqualTo(format.Patterns[i].Pattern.Length);
             await Assert.That((int)lengths[i].Value!).IsEqualTo(format.Patterns[i].Pattern.Length);
+        }
+    }
+
+    [Test]
+    public async Task Codec_values_have_the_names_the_codecs_registered_by_windows_use()
+    {
+        // WIC ignores a value it does not know, silently: a codec once registered its vendor as "VendorGUID" and WIC
+        // reported no vendor for it. The codecs Windows itself registers (camera raw, JPEG XL) show the names it reads.
+        var qoi = Samples.Format("Qoi");
+        var ours = RegistrationModel.GetDecoderEntries(qoi, ModulePath)
+            .Concat(RegistrationModel.GetEncoderEntries(qoi, ModulePath))
+            .Where(e => e.Name is not null && e.Key.StartsWith(@"CLSID\{5749", StringComparison.OrdinalIgnoreCase) && e.Key.Count(c => c == '\\') == 1)
+            .Select(e => e.Name!)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var clsid = Registry.LocalMachine.OpenSubKey(@"Software\Classes\CLSID"))
+        {
+            foreach (var category in (string[])["{7ED96837-96F0-4812-B211-F13C24117ED3}", "{AC757296-3522-4E11-9862-C17BE5A1767E}"])
+            {
+                using var instances = clsid?.OpenSubKey($@"{category}\Instance");
+                foreach (var name in instances?.GetSubKeyNames() ?? [])
+                {
+                    using var codec = clsid!.OpenSubKey(name);
+                    if (codec?.GetValue("Vendor") as string is { } vendor && Guid.TryParse(vendor, out var guid) && guid == Microsoft)
+                    {
+                        known.UnionWith(codec.GetValueNames());
+                    }
+                }
+            }
+        }
+
+        await Assert.That(ours.Contains("Vendor")).IsTrue();
+        await Assert.That(ours.Contains("ContainerFormat")).IsTrue();
+
+        // A Windows without a registered codec of its own has nothing to compare with
+        if (known.Count > 0)
+        {
+            var unknown = ours.Where(name => !known.Contains(name)).ToArray();
+            await Assert.That(unknown.Length).IsEqualTo(0).Because(string.Join(", ", unknown));
         }
     }
 

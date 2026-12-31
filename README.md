@@ -634,7 +634,7 @@ format for use that one, marked "(WIC)", so that applications asking for "the PN
 
 | | GUID |
 |---|---|
-| Vendor (`VendorGUID` of every codec) | `{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}` |
+| Vendor (`Vendor` of every codec) | `{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}` |
 | ETW provider of the log | `{5749FF00-7C1E-4B5A-9D3F-5743A9C0D5E1}` |
 
 | Format | Decoder CLSID | Encoder CLSID | Container format |
