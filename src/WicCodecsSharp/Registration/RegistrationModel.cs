@@ -38,6 +38,9 @@ internal static class RegistrationModel
     /// <summary>The shell extension slot of a thumbnail provider.</summary>
     public const string ThumbnailProviderSlot = "{e357fccd-a995-4576-b01f-234630154e96}";
 
+    /// <summary>The name of the value that marks a thumbnail provider key written by this product.</summary>
+    public const string ShellOwnerValue = "WicCodecsSharp";
+
     private const string CodecVersion = "1.0.0.0";
 
     /// <summary>Formats a GUID the way the registry stores CLSIDs.</summary>
@@ -94,24 +97,28 @@ internal static class RegistrationModel
     }
 
     /// <summary>
-    /// Returns the registry values that make Explorer show thumbnails of the files of a format through WIC. They are
-    /// only meant for formats Windows does not already handle.
+    /// Returns the keys under which Explorer looks for the thumbnail provider of the files of a format. Their default
+    /// value is <see cref="PhotoThumbnailProvider"/>, which renders thumbnails through WIC.
     /// </summary>
+    /// <remarks>
+    /// Windows, or another application, may already own such a key. A registration only writes a key that does not
+    /// exist, marks it with the value <see cref="ShellOwnerValue"/>, and only ever removes keys that carry the mark.
+    /// </remarks>
     /// <param name="format">The format.</param>
-    /// <returns>The registry values.</returns>
-    public static List<RegistryEntry> GetShellEntries(FormatDescriptor format)
+    /// <returns>The keys, relative to <c>Software\Classes</c>; none when the format takes no part in the shell.</returns>
+    public static List<string> GetShellHandlerKeys(FormatDescriptor format)
     {
-        var entries = new List<RegistryEntry>();
-        foreach (var extension in format.FileExtensions)
+        var keys = new List<string>();
+        if (format.ShellIntegration)
         {
-            entries.Add(new RegistryEntry(extension, "Content Type", RegistryValueType.String, format.MimeTypes[0]));
-            entries.Add(new RegistryEntry(extension, "PerceivedType", RegistryValueType.String, "image"));
-            entries.Add(new RegistryEntry($@"{extension}\ShellEx\{ThumbnailProviderSlot}", null, RegistryValueType.String, PhotoThumbnailProvider));
-            entries.Add(new RegistryEntry($@"{extension}\OpenWithList\PhotoViewer.dll", null, RegistryValueType.KeyOnly, null));
-            entries.Add(new RegistryEntry($@"SystemFileAssociations\{extension}\ShellEx\{ThumbnailProviderSlot}", null, RegistryValueType.String, PhotoThumbnailProvider));
+            foreach (var extension in format.FileExtensions)
+            {
+                keys.Add($@"{extension}\ShellEx\{ThumbnailProviderSlot}");
+                keys.Add($@"SystemFileAssociations\{extension}\ShellEx\{ThumbnailProviderSlot}");
+            }
         }
 
-        return entries;
+        return keys;
     }
 
     /// <summary>Returns the keys the registration of the codecs of a format owns entirely; unregistering deletes them.</summary>

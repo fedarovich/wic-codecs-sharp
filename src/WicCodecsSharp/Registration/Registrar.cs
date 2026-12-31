@@ -104,9 +104,12 @@ internal static unsafe class Registrar
         {
             Write(classes, RegistrationModel.GetDecoderEntries(format, modulePath));
             Write(classes, RegistrationModel.GetEncoderEntries(format, modulePath));
-            if (shellIntegration && !format.InboxOverlap)
+            if (shellIntegration)
             {
-                Write(classes, RegistrationModel.GetShellEntries(format));
+                foreach (var key in RegistrationModel.GetShellHandlerKeys(format))
+                {
+                    AddThumbnailHandler(classes, key);
+                }
             }
         }
     }
@@ -123,31 +126,55 @@ internal static unsafe class Registrar
                 classes.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
             }
 
-            if (format.InboxOverlap)
+            foreach (var key in RegistrationModel.GetShellHandlerKeys(format))
             {
-                continue;
-            }
-
-            // The file type keys may belong to other applications: only the thumbnail handler that points at WIC goes
-            foreach (var extension in format.FileExtensions)
-            {
-                RemoveThumbnailHandler(classes, $@"{extension}\ShellEx\{RegistrationModel.ThumbnailProviderSlot}");
-                RemoveThumbnailHandler(classes, $@"SystemFileAssociations\{extension}\ShellEx\{RegistrationModel.ThumbnailProviderSlot}");
+                RemoveThumbnailHandler(classes, key);
             }
         }
     }
 
+    // A thumbnail provider key that exists belongs to Windows or to another application: it is left alone
+    private static void AddThumbnailHandler(RegistryKey classes, string key)
+    {
+        using (var existing = classes.OpenSubKey(key))
+        {
+            if (existing is not null && existing.GetValue(RegistrationModel.ShellOwnerValue) is null)
+            {
+                return;
+            }
+        }
+
+        using var handler = classes.CreateSubKey(key, writable: true);
+        handler.SetValue(null, RegistrationModel.PhotoThumbnailProvider, RegistryValueKind.String);
+        handler.SetValue(RegistrationModel.ShellOwnerValue, "1", RegistryValueKind.String);
+    }
+
+    // Only the keys this product wrote carry its mark
     private static void RemoveThumbnailHandler(RegistryKey classes, string key)
     {
         using (var handler = classes.OpenSubKey(key))
         {
-            if (handler?.GetValue(null) is not string value || !value.Equals(RegistrationModel.PhotoThumbnailProvider, StringComparison.OrdinalIgnoreCase))
+            if (handler?.GetValue(RegistrationModel.ShellOwnerValue) is null)
             {
                 return;
             }
         }
 
         classes.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+
+        // The parents this registration created are removed when nothing else lives in them
+        for (var parent = Path.GetDirectoryName(key); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+        {
+            using (var opened = classes.OpenSubKey(parent))
+            {
+                if (opened is null || opened.SubKeyCount > 0 || opened.ValueCount > 0 || parent.Equals("SystemFileAssociations", StringComparison.OrdinalIgnoreCase))
+                {
+                    break;
+                }
+            }
+
+            classes.DeleteSubKey(parent, throwOnMissingSubKey: false);
+        }
     }
 
     private static void Write(RegistryKey classes, List<RegistryEntry> entries)
