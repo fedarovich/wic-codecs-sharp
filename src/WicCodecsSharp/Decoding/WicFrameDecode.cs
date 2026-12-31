@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using Meziantou.Framework.Imaging;
 using WicCodecsSharp.Diagnostics;
 using WicCodecsSharp.Formats;
 using WicCodecsSharp.Imaging;
@@ -45,6 +46,7 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
     private DecoderCore? _core;
     private FramePixels? _pixels;
     private FramePixels? _scaledPixels;
+    private (int Width, int Height) _directSize;
     private nint[]? _metadataReaders;
 
     /// <summary>Initializes a new instance of the <see cref="WicFrameDecode"/> class.</summary>
@@ -101,6 +103,11 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
         var core = GetCore();
         lock (core.SyncRoot)
         {
+            if (_pixels is null && TryDecodeDirect(core, rect, _description.Width, _description.Height, stride, bufferSize, buffer))
+            {
+                return;
+            }
+
             GetPixels(core).CopyTo(rect, stride, bufferSize, buffer);
         }
     }
@@ -218,6 +225,11 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
         {
             if (width == (uint)_description.Width && height == (uint)_description.Height)
             {
+                if (_pixels is null && TryDecodeDirect(core, rect, _description.Width, _description.Height, stride, bufferSize, buffer))
+                {
+                    return;
+                }
+
                 GetPixels(core).CopyTo(rect, stride, bufferSize, buffer);
                 return;
             }
@@ -225,6 +237,11 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
             // Callers copy in bands: the reduced frame is kept until another size is asked for
             if (_scaledPixels is null || _scaledPixels.Width != (int)width || _scaledPixels.Height != (int)height)
             {
+                if (TryDecodeDirect(core, rect, (int)width, (int)height, stride, bufferSize, buffer))
+                {
+                    return;
+                }
+
                 _scaledPixels?.Dispose();
                 _scaledPixels = null;
                 var start = Stopwatch.GetTimestamp();
@@ -341,6 +358,34 @@ internal sealed unsafe partial class WicFrameDecode : IWICBitmapFrameDecode, IWI
     }
 
     private DecoderCore GetCore() => _core ?? throw new WicException(HResults.WINCODEC_ERR_WRONGSTATE, "The frame was released.");
+
+    // A caller that asks for a whole frame at once gets it decoded straight into its buffer: the frame then needs no
+    // memory of its own and no copy, which for the formats that store pixels as they are is most of the work. Nothing
+    // is kept, as with the decoders of Windows, which decode again at every call. A caller that comes back for the
+    // same size is taken to want more than one copy: its frame is decoded into memory of the frame and kept.
+    private bool TryDecodeDirect(DecoderCore core, WICRect* rect, int width, int height, uint stride, uint bufferSize, byte* buffer)
+    {
+        if (_directSize == (width, height) || stride > int.MaxValue)
+        {
+            return false;
+        }
+
+        if (rect is not null && (rect->X != 0 || rect->Y != 0 || rect->Width != width || rect->Height != height))
+        {
+            return false;
+        }
+
+        FramePixels.ValidateBuffer(width, height, PixelFormats.GetBytesPerPixel(_description.PixelFormat), stride, bufferSize, buffer);
+        var start = Stopwatch.GetTimestamp();
+        if (!core.Source.TryDecodeInto(_index, width, height, buffer, (int)stride))
+        {
+            return false;
+        }
+
+        _directSize = (width, height);
+        CodecEventSource.Log.FrameDecoded(core.Format.Key, _index, (int)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        return true;
+    }
 
     private FramePixels GetPixels(DecoderCore core)
     {

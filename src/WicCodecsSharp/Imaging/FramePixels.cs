@@ -35,7 +35,6 @@ internal abstract unsafe class FramePixels : IDisposable
     /// <param name="buffer">The buffer.</param>
     public void CopyTo(WICRect* rect, uint stride, uint bufferSize, byte* buffer)
     {
-        ArgumentNullException.ThrowIfNull(buffer);
         int x = 0, y = 0, width = Width, height = Height;
         if (rect is not null)
         {
@@ -46,7 +45,22 @@ internal abstract unsafe class FramePixels : IDisposable
             }
         }
 
-        var rowBytes = (ulong)width * (uint)BytesPerPixel;
+        ValidateBuffer(width, height, BytesPerPixel, stride, bufferSize, buffer);
+        CopyRows(x, y, width, height, buffer, stride);
+    }
+
+    /// <summary>Checks that a buffer of a COM caller holds a rectangle of pixels.</summary>
+    /// <param name="width">The width of the rectangle, in pixels.</param>
+    /// <param name="height">The height of the rectangle, in pixels.</param>
+    /// <param name="bytesPerPixel">The size of a pixel in bytes.</param>
+    /// <param name="stride">The distance between the rows of the buffer, in bytes.</param>
+    /// <param name="bufferSize">The size of the buffer, in bytes.</param>
+    /// <param name="buffer">The buffer.</param>
+    /// <exception cref="WicException">The stride is smaller than a row, or the buffer is too small.</exception>
+    public static void ValidateBuffer(int width, int height, int bytesPerPixel, uint stride, uint bufferSize, byte* buffer)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        var rowBytes = (ulong)width * (uint)bytesPerPixel;
         if (stride < rowBytes)
         {
             throw new WicException(HResults.WINCODEC_ERR_INVALIDPARAMETER, "The stride is smaller than a row.");
@@ -56,8 +70,6 @@ internal abstract unsafe class FramePixels : IDisposable
         {
             throw new WicException(HResults.WINCODEC_ERR_INSUFFICIENTBUFFER);
         }
-
-        CopyRows(x, y, width, height, buffer, stride);
     }
 
     /// <inheritdoc />
