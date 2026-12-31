@@ -6,7 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
-    <VersionPrefix>1.0.0</VersionPrefix>
+    <!-- The version of a build that is not given one. build.ps1 and build-loader.ps1 read it from here. -->
+    <VersionPrefix>0.9.0</VersionPrefix>
     <Product>WIC Codecs Sharp</Product>
     <Company>wic-codecs-sharp contributors</Company>
     <Copyright>Copyright (c) wic-codecs-sharp contributors</Copyright>

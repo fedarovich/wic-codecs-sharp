@@ -19,6 +19,10 @@
 .PARAMETER Configuration
     The build configuration. Default: Release.
 
+.PARAMETER Version
+    The version of the DLLs and of the installers, which the codecs also register. Default: VersionPrefix of
+    src/Directory.Build.props.
+
 .PARAMETER SkipInstaller
     Publishes the codec DLLs only.
 
@@ -37,7 +41,7 @@ param(
     [string[]] $Architecture = @('x64'),
     [switch] $NoHeic,
     [string] $Configuration = 'Release',
-    [string] $Version = '1.0.0',
+    [string] $Version,
     [switch] $SkipInstaller,
     [switch] $AcceptWixEula
 )
@@ -48,6 +52,9 @@ $src = Join-Path $root 'src'
 $flavor = if ($NoHeic) { 'noheic' } else { 'heic' }
 $artifacts = Join-Path $root "artifacts/$flavor"
 $noHeicValue = if ($NoHeic) { 'true' } else { 'false' }
+if (-not $Version) {
+    $Version = ([xml] (Get-Content -Raw (Join-Path $src 'Directory.Build.props'))).SelectSingleNode('//VersionPrefix').InnerText
+}
 
 function Invoke-Checked([string] $File, [string[]] $Arguments) {
     Write-Host "> $File $($Arguments -join ' ')" -ForegroundColor DarkGray
@@ -86,11 +93,11 @@ if ($Architecture -contains 'x64') {
 
 if ($SkipInstaller) { return }
 
-# The registration of the installer is generated from the format table of the codec
+# The registration of the installer is generated from the format table of the codec, with the version the codecs register
 $generated = Join-Path $artifacts 'generated'
 Invoke-Checked dotnet @(
     'run', '--project', (Join-Path $src 'WicCodecsSharp.RegGen/WicCodecsSharp.RegGen.csproj'),
-    '-c', $Configuration, "-p:NoHeicSupport=$noHeicValue", '--',
+    '-c', $Configuration, "-p:NoHeicSupport=$noHeicValue", "-p:Version=$Version", '--',
     'wxs', (Join-Path $generated 'Formats.g.wxs'))
 
 foreach ($arch in $Architecture) {

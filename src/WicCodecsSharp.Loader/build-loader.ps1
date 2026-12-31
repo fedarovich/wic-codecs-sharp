@@ -26,18 +26,21 @@
     The codec published with -p:IlcInstructionSet=x86-64-v3. It is copied as WicCodecsSharp_x64_avx2.dll.
 
 .PARAMETER Version
-    The version of the loader, as of the codec. Default: 1.0.0.
+    The version of the loader, as of the codec. Default: VersionPrefix of src/Directory.Build.props.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [string] $Codec,
     [Parameter(Mandatory)] [string] $Avx2Codec,
-    [string] $Version = '1.0.0'
+    [string] $Version
 )
 
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
+if (-not $Version) {
+    $Version = ([xml] (Get-Content -Raw (Join-Path $here '../Directory.Build.props'))).SelectSingleNode('//VersionPrefix').InnerText
+}
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $Codec = [IO.Path]::GetFullPath($Codec)
 $Avx2Codec = [IO.Path]::GetFullPath($Avx2Codec)

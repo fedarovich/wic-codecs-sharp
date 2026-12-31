@@ -33,6 +33,22 @@
     <PackageReference Include="Meziantou.Framework.Imaging" />
   </ItemGroup>
 
+  <!--
+    The version the codecs register is the version of the build (-p:Version, or VersionPrefix of Directory.Build.props),
+    as a constant: BuildVersion.Codec. A constant needs no reflection in the native code.
+  -->
+  <Target Name="WriteBuildVersion" BeforeTargets="CoreCompile" DependsOnTargets="GetAssemblyVersion">
+    <PropertyGroup>
+      <_BuildVersionFile>$(IntermediateOutputPath)BuildVersion.g.cs</_BuildVersionFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_BuildVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="// Written by the target WriteBuildVersion of WicCodecsSharp.csproj.;namespace WicCodecsSharp%3B;internal static class BuildVersion;{;    public const string Codec = &quot;$(AssemblyVersion)&quot;%3B;}" />
+    <ItemGroup>
+      <Compile Include="$(_BuildVersionFile)" />
+      <FileWrites Include="$(_BuildVersionFile)" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <InternalsVisibleTo Include="WicCodecsSharp.Tests" />
     <InternalsVisibleTo Include="WicCodecsSharp.Benchmarks" />

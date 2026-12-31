@@ -41,7 +41,9 @@ internal static class RegistrationModel
     /// <summary>The name of the value that marks a thumbnail provider key written by this product.</summary>
     public const string ShellOwnerValue = "WicCodecsSharp";
 
-    private const string CodecVersion = "1.0.0.0";
+    // The version of the format specification and of the color management of a codec, as the codecs of Windows
+    // register them. They do not change with the version of this product.
+    private const string SpecVersion = "1.0.0.0";
 
     /// <summary>Formats a GUID the way the registry stores CLSIDs.</summary>
     /// <param name="guid">The GUID.</param>
@@ -144,9 +146,9 @@ internal static class RegistrationModel
         entries.Add(new RegistryEntry(key, "Vendor", RegistryValueType.String, Braces(FormatRegistry.VendorGuid)));
         entries.Add(new RegistryEntry(key, "FileExtensions", RegistryValueType.String, string.Join(',', format.FileExtensions)));
         entries.Add(new RegistryEntry(key, "MimeTypes", RegistryValueType.String, string.Join(',', format.MimeTypes)));
-        entries.Add(new RegistryEntry(key, "Version", RegistryValueType.String, CodecVersion));
-        entries.Add(new RegistryEntry(key, "SpecVersion", RegistryValueType.String, CodecVersion));
-        entries.Add(new RegistryEntry(key, "ColorManagementVersion", RegistryValueType.String, CodecVersion));
+        entries.Add(new RegistryEntry(key, "Version", RegistryValueType.String, BuildVersion.Codec));
+        entries.Add(new RegistryEntry(key, "SpecVersion", RegistryValueType.String, SpecVersion));
+        entries.Add(new RegistryEntry(key, "ColorManagementVersion", RegistryValueType.String, SpecVersion));
         entries.Add(new RegistryEntry(key, "SupportAnimation", RegistryValueType.DWord, format.SupportsAnimation ? 1 : 0));
         entries.Add(new RegistryEntry(key, "SupportChromakey", RegistryValueType.DWord, format.DecodePixels.HasFlag(PixelCapabilities.Alpha) ? 1 : 0));
         entries.Add(new RegistryEntry(key, "SupportLossless", RegistryValueType.DWord, format.SupportsLossless ? 1 : 0));

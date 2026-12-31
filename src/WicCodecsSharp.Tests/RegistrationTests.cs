@@ -66,6 +66,12 @@ public class RegistrationTests
             await Assert.That(Read(classes, decoder, "ContainerFormat")).IsEqualTo(RegistrationModel.Braces(qoi.ContainerFormat));
             await Assert.That(Read(classes, decoder, "Vendor")).IsEqualTo("{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}");
             await Assert.That(Read(classes, encoder, "Vendor")).IsEqualTo("{57490000-7C1E-4B5A-9D3F-5743A9C0D5E1}");
+
+            // The version of the codec is the one of the build, not a number written into the source
+            var version = typeof(RegistrationModel).Assembly.GetName().Version!.ToString(4);
+            await Assert.That(Read(classes, decoder, "Version")).IsEqualTo(version);
+            await Assert.That(Read(classes, encoder, "Version")).IsEqualTo(version);
+            await Assert.That(Read(classes, decoder, "SpecVersion")).IsEqualTo("1.0.0.0");
             await Assert.That(Read(classes, decoder, "FileExtensions")).IsEqualTo(".qoi");
             await Assert.That(Read(classes, decoder, "MimeTypes")).IsNotNull();
             await Assert.That(Read(classes, $@"{decoder}\Patterns\0", "Position")).IsEqualTo(0);
