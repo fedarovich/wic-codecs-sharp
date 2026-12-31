@@ -1,0 +1,7 @@
+; The exports of an in-process COM server. The loader passes them on to the codec build it loaded.
+LIBRARY WicCodecsSharp
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
+    DllRegisterServer PRIVATE
+    DllUnregisterServer PRIVATE

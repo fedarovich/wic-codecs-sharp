@@ -37,6 +37,31 @@ internal static unsafe class Exports
         }
     }
 
+    /// <summary>
+    /// Registers the codecs with the path of another DLL in place of the path of this one: the DLL that applications
+    /// load and that hands them this build of the codec, such as the loader of the x64 codec.
+    /// </summary>
+    /// <param name="modulePath">The full path of the DLL to register, terminated by a null character.</param>
+    /// <returns>An HRESULT.</returns>
+    [UnmanagedCallersOnly(EntryPoint = "DllRegisterServerAs")]
+    public static int DllRegisterServerAs(char* modulePath)
+    {
+        try
+        {
+            if (modulePath is null)
+            {
+                return HResults.E_POINTER;
+            }
+
+            Registrar.RegisterModule(new string(modulePath));
+            return HResults.S_OK;
+        }
+        catch (Exception e)
+        {
+            return ErrorMapper.ToHResult(e);
+        }
+    }
+
     /// <summary>Removes the registration of the codecs (<c>regsvr32 /u WicCodecsSharp.dll</c>).</summary>
     /// <returns>An HRESULT.</returns>
     [UnmanagedCallersOnly(EntryPoint = "DllUnregisterServer")]
