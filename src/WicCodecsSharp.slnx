@@ -1,4 +1,5 @@
 <Solution>
   <Project Path="WicCodecsSharp/WicCodecsSharp.csproj" Id="38b0d7b8-3fff-4891-b831-06427011d527" />
   <Project Path="WicCodecsSharp.Tests/WicCodecsSharp.Tests.csproj" />
+  <Project Path="WicCodecsSharp.Benchmarks/WicCodecsSharp.Benchmarks.csproj" />
 </Solution>
