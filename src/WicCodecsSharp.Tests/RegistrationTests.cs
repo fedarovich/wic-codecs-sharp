@@ -75,6 +75,7 @@ public class RegistrationTests
 
             // Thumbnails are only claimed for formats Windows does not handle itself
             await Assert.That(Read(classes, $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}", null)).IsEqualTo(RegistrationModel.PhotoThumbnailProvider);
+            await Assert.That(Read(classes, $@"SystemFileAssociations\.qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}", null)).IsEqualTo(RegistrationModel.PhotoThumbnailProvider);
             await Assert.That(Exists(classes, ".png")).IsFalse();
             await Assert.That(Exists(classes, $@"CLSID\{RegistrationModel.Braces(png.DecoderClsid)}")).IsTrue();
 
@@ -84,7 +85,8 @@ public class RegistrationTests
             await Assert.That(Exists(classes, encoder)).IsFalse();
             await Assert.That(Exists(classes, decoderInstance)).IsFalse();
             await Assert.That(Exists(classes, encoderInstance)).IsFalse();
-            await Assert.That(Exists(classes, $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}")).IsFalse();
+            await Assert.That(Exists(classes, ".qoi")).IsFalse();
+            await Assert.That(Exists(classes, @"SystemFileAssociations\.qoi")).IsFalse();
             await Assert.That(Exists(classes, $@"CLSID\{RegistrationModel.Braces(png.DecoderClsid)}")).IsFalse();
         }
         finally
@@ -94,28 +96,44 @@ public class RegistrationTests
     }
 
     [Test]
-    public async Task Unregister_keeps_a_thumbnail_handler_of_another_application()
+    public async Task Thumbnail_handler_of_windows_or_of_another_application_is_never_touched()
     {
         var qoi = Samples.Format("Qoi");
         var path = $@"Software\WicCodecsSharp.Tests\{Guid.NewGuid():N}";
-        var handler = $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}";
+        var foreign = $@".qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}";
+        var own = $@"SystemFileAssociations\.qoi\ShellEx\{RegistrationModel.ThumbnailProviderSlot}";
         using var classes = Registry.CurrentUser.CreateSubKey(path, writable: true);
         try
         {
-            Registrar.Register(classes, ModulePath, [qoi], shellIntegration: true);
-            using (var key = classes.CreateSubKey(handler, writable: true))
+            // Someone registered the same provider before: that key is theirs, even though the value is the same
+            using (var key = classes.CreateSubKey(foreign, writable: true))
             {
-                key.SetValue(null, "{11111111-2222-3333-4444-555555555555}");
+                key.SetValue(null, RegistrationModel.PhotoThumbnailProvider);
             }
 
+            Registrar.Register(classes, ModulePath, [qoi], shellIntegration: true);
+            var markedForeign = Read(classes, foreign, RegistrationModel.ShellOwnerValue);
+            var markedOwn = Read(classes, own, RegistrationModel.ShellOwnerValue);
             Registrar.Unregister(classes, [qoi]);
 
-            await Assert.That(Read(classes, handler, null)).IsEqualTo("{11111111-2222-3333-4444-555555555555}");
+            await Assert.That(markedForeign).IsNull();
+            await Assert.That(markedOwn).IsNotNull();
+            await Assert.That(Read(classes, foreign, null)).IsEqualTo(RegistrationModel.PhotoThumbnailProvider);
+            await Assert.That(Exists(classes, own)).IsFalse();
         }
         finally
         {
             Registry.CurrentUser.DeleteSubKeyTree(path, throwOnMissingSubKey: false);
         }
+    }
+
+    [Test]
+    public async Task Formats_windows_shows_itself_get_no_thumbnail_handler()
+    {
+        await Assert.That(RegistrationModel.GetShellHandlerKeys(Samples.Format("Png")).Count).IsEqualTo(0);
+        await Assert.That(RegistrationModel.GetShellHandlerKeys(Samples.Format("Cur")).Count).IsEqualTo(0);
+        await Assert.That(RegistrationModel.GetShellHandlerKeys(Samples.Format("Ani")).Count).IsEqualTo(0);
+        await Assert.That(RegistrationModel.GetShellHandlerKeys(Samples.Format("Qoi")).Count).IsEqualTo(2);
     }
 
     [Test]

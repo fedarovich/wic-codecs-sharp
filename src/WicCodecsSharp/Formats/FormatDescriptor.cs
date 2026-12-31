@@ -84,6 +84,12 @@ internal sealed class FormatDescriptor
     /// <summary>Gets a value indicating whether the images of the format are cursors, which have a hotspot.</summary>
     public bool SupportsHotspot => Format is ImageFormat.Cur or ImageFormat.Ani;
 
+    /// <summary>
+    /// Gets a value indicating whether Explorer thumbnails are registered for the files of the format: not for formats
+    /// Windows decodes itself, and not for animated cursors, which Explorer shows with their own image.
+    /// </summary>
+    public bool ShellIntegration => !InboxOverlap && Format != ImageFormat.Ani;
+
     /// <summary>Gets a value indicating whether a file can hold several images.</summary>
     public bool SupportsMultiframe { get; init; }
 
