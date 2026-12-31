@@ -821,7 +821,8 @@ The benchmarks measure decoding and encoding of every format at 256², 1024² an
 the codec through COM against the imaging library called directly, and against the codec of Windows for the formats
 Windows has one for. One more writes a BMP to the streams applications use: memory, global memory and a file. Two
 more ask for the thumbnail of a frame, of every format and against the decoders of Windows. The encode benchmarks
-show the size of the file they wrote in the column `File`.
+show the size of the file they wrote in the column `File`. Two more (`*Compression*`) encode and decode the formats
+that can be written lossy and lossless, each in both ways.
 
 ```powershell
 dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *
@@ -962,6 +963,80 @@ machine by default. In parentheses: the time with eight threads divided by the t
   megapixels. The previews and thumbnails stored in such files are not read (see [Limitations](#limitations)).
 - A BMP takes two to three times as long as with the decoder of Windows, and the other formats that store pixels as
   they are take as long as a BMP: the frame is decoded whole into memory of its own before WIC reduces it.
+
+#### Lossy and lossless
+
+Eight formats can be written both ways. The codec, native AOT as the x64 installer installs it, writes each of them
+once lossless and once lossy, every other option at its default, and decodes the two files. An application chooses
+the way with an [encoder option](#encoder-options):
+
+| Format | Lossless | Lossy |
+|---|---|---|
+| AVIF, HEIC, JPEG XL, WebP | `Lossless` = true, the default | `Lossless` = false, with `ImageQuality` 0.75 |
+| JPEG 2000 | `Lossless` = true, the default | `Lossless` = false, with `ImageQuality` 0.9 |
+| JPEG | `Process` = 2, the lossless process | `Process` = 0, baseline, the default, with `ImageQuality` 0.9 |
+| TIFF | `TiffCompressionMethod` = 0, chosen by the encoder, the default | `TiffCompressionMethod` = 9, JPEG, with `ImageQuality` 0.9 |
+| OpenEXR | `Compression` = 3, Zip, the default | `Compression` = 8, DWAA, with `DwaCompressionLevel` 45 |
+
+In parentheses: the lossy time or size divided by the lossless one.
+
+Encoding:
+
+| Format | Way | 256² | 256² file | 1024² | 1024² file | 4096² | 4096² file |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Avif | lossless | 251 ms | 68.2 KB | 3.50 s | 933 KB | 28.2 s | 13.4 MB |
+| Avif | lossy | 230 ms (0.92×) | 992 B (0.014×) | 3.22 s (0.92×) | 14.2 KB (0.015×) | 24.7 s (0.88×) | 210 KB (0.015×) |
+| Heic | lossless | 145 ms | 89.4 KB | 2.26 s | 1.36 MB | 34.8 s | 21.6 MB |
+| Heic | lossy | 114 ms (0.79×) | 15.6 KB (0.17×) | 1.78 s (0.79×) | 246 KB (0.18×) | 28.7 s (0.82×) | 3.79 MB (0.18×) |
+| Jpeg | lossless | 2.47 ms | 97.3 KB | 38.6 ms | 1.51 MB | 568 ms | 24.2 MB |
+| Jpeg | lossy | 401 µs (0.16×) | 6.95 KB (0.071×) | 2.41 ms (0.062×) | 88.0 KB (0.057×) | 40.2 ms (0.071×) | 1.27 MB (0.052×) |
+| Jpeg2000 | lossless | 2.63 ms | 41.5 KB | 22.3 ms | 598 KB | 384 ms | 8.37 MB |
+| Jpeg2000 | lossy | 1.17 ms (0.44×) | 5.65 KB (0.14×) | 8.33 ms (0.37×) | 84.6 KB (0.14×) | 165 ms (0.43×) | 1.32 MB (0.16×) |
+| JpegXl | lossless | 119 ms | 27.6 KB | 143 ms | 428 KB | 1.33 s | 6.57 MB |
+| JpegXl | lossy | 5.97 ms (0.050×) | 1.34 KB (0.049×) | 28.8 ms (0.20×) | 10.6 KB (0.025×) | 383 ms (0.29×) | 194 KB (0.029×) |
+| OpenExr | lossless | 2.66 ms | 339 KB | 49.9 ms | 4.53 MB | 637 ms | 66.4 MB |
+| OpenExr | lossy | 3.53 ms (1.32×) | 69.5 KB (0.21×) | 38.2 ms (0.77×) | 983 KB (0.21×) | 566 ms (0.89×) | 14.1 MB (0.21×) |
+| Tiff | lossless | 1.50 ms | 166 KB | 10.2 ms | 1.95 MB | 157 ms | 25.6 MB |
+| Tiff | lossy | 363 µs (0.24×) | 7.18 KB (0.043×) | 3.41 ms (0.33×) | 88.3 KB (0.044×) | 53.3 ms (0.34×) | 1.27 MB (0.050×) |
+| WebP | lossless | 58.4 ms | 43.5 KB | 428 ms | 604 KB | 5.51 s | 7.71 MB |
+| WebP | lossy | 3.61 ms (0.062×) | 868 B (0.019×) | 55.2 ms (0.13×) | 7.54 KB (0.012×) | 845 ms (0.15×) | 87.1 KB (0.011×) |
+
+Decoding:
+
+| Format | Way | 256² | 1024² | 4096² |
+|---|---|---:|---:|---:|
+| Avif | lossless | 10.0 ms | 150 ms | 1.12 s |
+| Avif | lossy | 744 µs (0.074×) | 12.3 ms (0.082×) | 117 ms (0.10×) |
+| Heic | lossless | 2.36 ms | 18.0 ms | 238 ms |
+| Heic | lossy | 770 µs (0.33×) | 6.97 ms (0.39×) | 102 ms (0.43×) |
+| Jpeg | lossless | 1.39 ms | 21.7 ms | 344 ms |
+| Jpeg | lossy | 215 µs (0.15×) | 2.24 ms (0.10×) | 33.1 ms (0.096×) |
+| Jpeg2000 | lossless | 1.30 ms | 18.3 ms | 371 ms |
+| Jpeg2000 | lossy | 1.04 ms (0.80×) | 8.25 ms (0.45×) | 210 ms (0.57×) |
+| JpegXl | lossless | 8.91 ms | 37.4 ms | 494 ms |
+| JpegXl | lossy | 1.74 ms (0.19×) | 11.7 ms (0.31×) | 124 ms (0.25×) |
+| OpenExr | lossless | 382 µs | 4.26 ms | 74.6 ms |
+| OpenExr | lossy | 846 µs (2.22×) | 7.18 ms (1.69×) | 113 ms (1.52×) |
+| Tiff | lossless | 294 µs | 3.04 ms | 52.3 ms |
+| Tiff | lossy | 317 µs (1.08×) | 3.78 ms (1.24×) | 60.4 ms (1.15×) |
+| WebP | lossless | 704 µs | 9.04 ms | 145 ms |
+| WebP | lossy | 247 µs (0.35×) | 2.32 ms (0.26×) | 31.9 ms (0.22×) |
+
+The decoding table decodes the files of the encoding table.
+
+- **Size.** The lossy file is between a hundredth and a fifth of the lossless one: 1 to 2 percent for AVIF and WebP,
+  3 to 5 for JPEG XL, 4 to 7 for JPEG and TIFF, 14 to 18 for JPEG 2000 and HEIC, 21 for OpenEXR. The image of the
+  benchmarks is synthetic, with smooth gradients and little noise, which a lossy encoder stores in far fewer bytes
+  than a photo: read the ratios as those of this image.
+- **Encoding.** Lossy is faster everywhere but in OpenEXR at 256²: 2 to 20 times for WebP, JPEG XL, JPEG, TIFF and
+  JPEG 2000, and 10 to 20 percent for AVIF and HEIC.
+- **Decoding.** A lossy file decodes faster, about ten times for AVIF and JPEG, except in OpenEXR, where DWAA takes
+  1.5 to 2.2 times as long as Zip, and in TIFF, where JPEG strips take 10 to 25 percent longer than the lossless ones.
+
+The tables of the other sections use the defaults, which are the lossless way for all of these formats but JPEG.
+The texture formats DDS and KTX 2.0 are not here: their lossy way is a block compression for graphics hardware,
+chosen with the texture format. Two of the 96 measurements have a standard deviation above 10 percent of their mean
+(JPEG lossy at 256² and OpenEXR lossless at 1024², both encoding).
 
 #### What the threads gain
 

@@ -1,5 +1,6 @@
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Jobs;
+using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Toolchains.InProcess.Emit;
 
@@ -30,7 +31,11 @@ public static class Program
         // benchmark, with all its iterations, five minutes by default.
         var toolchain = new InProcessEmitToolchain(TimeSpan.FromHours(2), logOutput: true);
         var job = TakeJob(ref args) ?? Job.Default.WithWarmupCount(2).WithIterationCount(6).WithLaunchCount(1);
-        var config = DefaultConfig.Instance.AddJob(job.WithToolchain(toolchain)).AddColumn(new FileSizeColumn()).WithOptions(ConfigOptions.JoinSummary);
+        // A case names its format, size and way of writing ("Jpeg2000 4096 lossless"): the summary shortens a parameter
+        // of more than 20 characters by default, and two sizes would get the same name.
+        var config = DefaultConfig.Instance.AddJob(job.WithToolchain(toolchain)).AddColumn(new FileSizeColumn())
+            .WithSummaryStyle(SummaryStyle.Default.WithMaxParameterColumnWidth(40))
+            .WithOptions(ConfigOptions.JoinSummary);
         var summaries = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, config);
         return summaries.Any() ? 0 : 1;
     }

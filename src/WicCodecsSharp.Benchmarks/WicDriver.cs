@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using Meziantou.Framework.Imaging;
 using WicCodecsSharp.Formats;
@@ -220,7 +221,23 @@ internal static unsafe class WicDriver
     /// <param name="pixels">The pixels.</param>
     /// <param name="stride">The distance between rows of <paramref name="pixels"/>.</param>
     /// <returns>The size of the file.</returns>
-    public static long Encode(nint encoderPointer, nint stream, int width, int height, Guid pixelFormat, byte* pixels, nuint stride)
+    public static long Encode(nint encoderPointer, nint stream, int width, int height, Guid pixelFormat, byte* pixels, nuint stride) =>
+        Encode(encoderPointer, stream, width, height, pixelFormat, pixels, stride, null, null);
+
+    /// <summary>Encodes one frame with encoder options into a new memory stream and releases the encoder.</summary>
+    /// <param name="encoderPointer">An IWICBitmapEncoder; the call consumes the reference.</param>
+    /// <param name="width">The width of the frame.</param>
+    /// <param name="height">The height of the frame.</param>
+    /// <param name="pixelFormat">The pixel format of <paramref name="pixels"/>, which the encoder must accept.</param>
+    /// <param name="pixels">The pixels.</param>
+    /// <param name="stride">The distance between rows of <paramref name="pixels"/>.</param>
+    /// <param name="format">The format of the encoder.</param>
+    /// <param name="options">The options to write to the property bag of the frame, by name.</param>
+    /// <returns>The size of the file.</returns>
+    public static long Encode(nint encoderPointer, int width, int height, Guid pixelFormat, byte* pixels, nuint stride, FormatDescriptor format, Dictionary<string, object> options) =>
+        Encode(encoderPointer, ComRuntime.CreateMemoryStream([]), width, height, pixelFormat, pixels, stride, format, options);
+
+    private static long Encode(nint encoderPointer, nint stream, int width, int height, Guid pixelFormat, byte* pixels, nuint stride, FormatDescriptor? format, Dictionary<string, object>? options)
     {
         var encoder = ComRuntime.Attach<IWICBitmapEncoder>(encoderPointer);
         try
@@ -231,6 +248,11 @@ internal static unsafe class WicDriver
             var frame = ComRuntime.Attach<IWICBitmapFrameEncode>(framePointer);
             try
             {
+                if (format is not null && options is not null)
+                {
+                    SetOptions(format, bag, options);
+                }
+
                 frame.Initialize(bag);
                 frame.SetSize((uint)width, (uint)height);
                 var accepted = pixelFormat;
@@ -260,6 +282,51 @@ internal static unsafe class WicDriver
         {
             ComRuntime.Release(encoder);
             Marshal.Release(stream);
+        }
+    }
+
+    // Writes option values to the property bag of a frame, each with the type the encoder declares for it
+    private static void SetOptions(FormatDescriptor format, nint propertyBag, Dictionary<string, object> options)
+    {
+        var bag = ComRuntime.Wrap<IPropertyBag2>(propertyBag);
+        try
+        {
+            foreach (var (name, value) in options)
+            {
+                var definition = format.EncoderOptions.FirstOrDefault(o => o.Name == name) ?? throw new ArgumentException($"{format.Key} has no option {name}.");
+                VARIANT variant = default;
+                variant.vt = (ushort)definition.Type;
+                switch (definition.Type)
+                {
+                    case OptionType.Boolean:
+                        variant.value.i2 = (short)((bool)value ? -1 : 0);
+                        break;
+                    case OptionType.Byte:
+                        variant.value.u1 = System.Convert.ToByte(value, CultureInfo.InvariantCulture);
+                        break;
+                    case OptionType.Int32:
+                        variant.value.i4 = System.Convert.ToInt32(value, CultureInfo.InvariantCulture);
+                        break;
+                    case OptionType.Single:
+                        variant.value.r4 = System.Convert.ToSingle(value, CultureInfo.InvariantCulture);
+                        break;
+                    default:
+                        throw new NotSupportedException($"The benchmark does not write options of type {definition.Type}.");
+                }
+
+                fixed (char* namePointer = name)
+                {
+                    PROPBAG2 property = default;
+                    property.dwType = PROPBAG2.PROPBAG2_TYPE_DATA;
+                    property.vt = variant.vt;
+                    property.pstrName = namePointer;
+                    Marshal.ThrowExceptionForHR(bag.Write(1, &property, &variant));
+                }
+            }
+        }
+        finally
+        {
+            ComRuntime.Release(bag);
         }
     }
 
