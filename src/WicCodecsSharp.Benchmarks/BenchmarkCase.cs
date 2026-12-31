@@ -54,6 +54,18 @@ public sealed record BenchmarkCase(string Key, int Size)
         }
     }
 
+    /// <summary>
+    /// Lists the formats Windows has an encoder for that takes color pixels, at every size. GIF is left out: the encoder
+    /// of Windows only takes indexed pixels, with a palette the application builds, so it does not do the color reduction
+    /// that is most of the work of the GIF encoder of this project.
+    /// </summary>
+    /// <returns>The cases.</returns>
+    public static IEnumerable<BenchmarkCase> InboxEncoders() => Inbox().Where(c => c.Key != "Gif");
+
+    /// <summary>Lists BMP at the sizes whose file is a megabyte or more: the files that are mostly written, hardly computed.</summary>
+    /// <returns>The cases.</returns>
+    public static IEnumerable<BenchmarkCase> LargeFiles() => Inbox().Where(c => c.Key == "Bmp" && c.Size >= 1024);
+
     /// <inheritdoc />
     public override string ToString() => $"{Key} {Size}";
 
