@@ -139,6 +139,22 @@ internal static class WxsWriter
         xml.WriteAttributeString("Guid", ComponentGuid(id));
         xml.WriteAttributeString("Bitness", bitness);
         WriteDirectory(xml, bitness);
+
+        // The key of the class belongs to this component alone. Windows Installer removes the values it wrote and the
+        // keys that become empty, but not the keys it only created (the pixel formats): the whole key is deleted
+        // when the component is removed.
+        var classKey = entries[0].Key;
+        if (!classKey.StartsWith(@"CLSID\", StringComparison.Ordinal) || classKey.IndexOf('\\', 6) >= 0)
+        {
+            throw new InvalidOperationException($"The first registry entry of {id} is not the key of its class: {classKey}.");
+        }
+
+        xml.WriteStartElement("RegistryKey");
+        xml.WriteAttributeString("Root", "HKMU");
+        xml.WriteAttributeString("Key", Classes + classKey);
+        xml.WriteAttributeString("ForceDeleteOnUninstall", "yes");
+        xml.WriteEndElement();
+
         var keyPath = true;
         foreach (var entry in entries)
         {
