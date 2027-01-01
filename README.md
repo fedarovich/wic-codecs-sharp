@@ -108,18 +108,18 @@ flavor without replace each other, and a newer version replaces an older one.
 Without user interface:
 
 ```powershell
-msiexec /i WicCodecsSharp-0.9.0-x64.msi /qn
+msiexec /i WicCodecsSharp-27.1.100-x64.msi /qn
 ```
 
 installs the default formats for the current user. `ALLUSERS=1` installs for all users (from an elevated prompt), and
 `ADDLOCAL` selects formats, by feature name: `Codecs` (the DLLs, always needed) and `Format<Key>` per format.
 
 ```powershell
-msiexec /i WicCodecsSharp-0.9.0-x64.msi /qn ALLUSERS=1 ADDLOCAL=Codecs,FormatJpegXl,FormatAvif,FormatWebP
+msiexec /i WicCodecsSharp-27.1.100-x64.msi /qn ALLUSERS=1 ADDLOCAL=Codecs,FormatJpegXl,FormatAvif,FormatWebP
 ```
 
 ```powershell
-msiexec /i WicCodecsSharp-0.9.0-x64.msi /qn ADDLOCAL=ALL
+msiexec /i WicCodecsSharp-27.1.100-x64.msi /qn ADDLOCAL=ALL
 ```
 
 Things to know:

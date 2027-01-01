@@ -7,7 +7,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
     <!-- The version of a build that is not given one. build.ps1 and build-loader.ps1 read it from here. -->
-    <VersionPrefix>0.9.0</VersionPrefix>
+    <VersionPrefix>27.1.100</VersionPrefix>
     <Product>WIC Codecs Sharp</Product>
     <Authors>Pavel Fedarovich</Authors>
     <Company>Pavel Fedarovich</Company>
