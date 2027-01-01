@@ -10,8 +10,11 @@ namespace WicCodecsSharp.Formats;
 /// </summary>
 internal static class FormatRegistry
 {
-    /// <summary>The name of the codec pack, used as the author of the codecs.</summary>
-    public const string Author = "WIC Codecs Sharp";
+    /// <summary>The name of the codec pack, which the names of the codecs end with.</summary>
+    public const string ProductName = "WIC Codecs Sharp";
+
+    /// <summary>The author of the codecs, as WIC reports it for each of them.</summary>
+    public const string Author = "Pavel Fedarovich";
 
     private const PixelCapabilities Color8 = Depth8 | Alpha | Gray;
     private const PixelCapabilities Color16 = Depth8 | Depth16 | Alpha | Gray;

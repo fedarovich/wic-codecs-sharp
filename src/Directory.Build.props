@@ -9,8 +9,9 @@
     <!-- The version of a build that is not given one. build.ps1 and build-loader.ps1 read it from here. -->
     <VersionPrefix>0.9.0</VersionPrefix>
     <Product>WIC Codecs Sharp</Product>
-    <Company>wic-codecs-sharp contributors</Company>
-    <Copyright>Copyright (c) wic-codecs-sharp contributors</Copyright>
+    <Authors>Pavel Fedarovich</Authors>
+    <Company>Pavel Fedarovich</Company>
+    <Copyright>Copyright (c) Pavel Fedarovich, 2026-2027</Copyright>
   </PropertyGroup>
 
   <!--

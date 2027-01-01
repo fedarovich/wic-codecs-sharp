@@ -15,11 +15,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "wic-codecs-sharp contributors"
+            VALUE "CompanyName", "Pavel Fedarovich"
             VALUE "FileDescription", "WicCodecsSharp loader"
             VALUE "FileVersion", LOADER_VERSION_TEXT
             VALUE "InternalName", "WicCodecsSharp.dll"
-            VALUE "LegalCopyright", "Copyright (c) wic-codecs-sharp contributors"
+            VALUE "LegalCopyright", "Copyright (c) Pavel Fedarovich, 2026-2027"
             VALUE "OriginalFilename", "WicCodecsSharp.dll"
             VALUE "ProductName", "WIC Codecs Sharp"
             VALUE "ProductVersion", LOADER_VERSION_TEXT

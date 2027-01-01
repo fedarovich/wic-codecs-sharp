@@ -12,7 +12,7 @@
     without replace each other. An installation for one user and an installation for all users do not see each other.
   -->
   <Package Name="$(ProductName)"
-           Manufacturer="WIC Codecs Sharp"
+           Manufacturer="Pavel Fedarovich"
            Version="$(ProductVersion)"
            UpgradeCode="5749EE00-7C1E-4B5A-9D3F-5743A9C0D5E1"
            Scope="perUserOrMachine"

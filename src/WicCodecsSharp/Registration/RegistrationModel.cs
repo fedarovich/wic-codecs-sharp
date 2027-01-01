@@ -58,7 +58,7 @@ internal static class RegistrationModel
     {
         var entries = new List<RegistryEntry>();
         var clsid = Braces(format.DecoderClsid);
-        AddCodec(entries, format, clsid, $"{format.DisplayName} Decoder ({FormatRegistry.Author})", modulePath, WicGuids.CATID_WICBitmapDecoders);
+        AddCodec(entries, format, clsid, $"{format.DisplayName} Decoder ({FormatRegistry.ProductName})", modulePath, WicGuids.CATID_WICBitmapDecoders);
         foreach (var pixelFormat in format.DecoderPixelFormats)
         {
             entries.Add(new RegistryEntry($@"CLSID\{clsid}\Formats\{Braces(PixelFormatMap.ToWic(pixelFormat))}", null, RegistryValueType.KeyOnly, null));
@@ -89,7 +89,7 @@ internal static class RegistrationModel
     {
         var entries = new List<RegistryEntry>();
         var clsid = Braces(format.EncoderClsid);
-        AddCodec(entries, format, clsid, $"{format.DisplayName} Encoder ({FormatRegistry.Author})", modulePath, WicGuids.CATID_WICBitmapEncoders);
+        AddCodec(entries, format, clsid, $"{format.DisplayName} Encoder ({FormatRegistry.ProductName})", modulePath, WicGuids.CATID_WICBitmapEncoders);
         foreach (var pixelFormat in format.EncoderPixelFormats)
         {
             entries.Add(new RegistryEntry($@"CLSID\{clsid}\Formats\{Braces(PixelFormatMap.ToWic(pixelFormat))}", null, RegistryValueType.KeyOnly, null));
