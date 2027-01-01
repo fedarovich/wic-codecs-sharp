@@ -261,6 +261,7 @@ internal sealed class EncodeSession : IDisposable
     {
         ApplyFrameMetadata(image, options);
         ExpectPixels(image);
+        options.ImageSize = image.Size;
         image.Save(_stream, _format.EncoderFactory(options));
     }
 

@@ -19,6 +19,14 @@ internal static class EncoderFactories
     private const string BitDepthReductionDescription = "Allows samples to be reduced to the bit depth the format stores.";
     private const string DurationRoundingDescription = "What happens to a frame duration the format cannot store.";
 
+    // The effort of an encoder whose default depends on its other options
+    private const int AutomaticEffort = -1;
+
+#if !NO_HEIC_SUPPORT
+    // The tiles of the photos of cameras
+    private static readonly Size HeicGridTile = new(512, 512);
+#endif
+
     /// <summary>PNG and APNG.</summary>
     public static ImageEncoder Png(OptionSource o)
     {
@@ -224,11 +232,18 @@ internal static class EncoderFactories
     public static ImageEncoder Avif(OptionSource o)
     {
         var d = new AvifEncoder();
+        var compression = o.Boolean("Lossless", d.Compression == AvifCompression.Lossless, LosslessDescription) ? AvifCompression.Lossless : AvifCompression.Lossy;
+        var quality = o.Quality("ImageQuality", d.Quality, QualityDescription);
+
+        // Not the default of the library, which is 5 for both ways of writing. Lossy output at 4 takes about half the
+        // time, for a file at most 3 percent larger. Lossless output stays at 5: at 4 it takes longer and its files are
+        // half as large again.
+        var effort = o.Int32("Effort", AutomaticEffort, "Compression effort, 0 to 9: higher is slower and smaller; -1 = 5 for lossless and 4 for lossy output.");
         return new AvifEncoder
         {
-            Compression = o.Boolean("Lossless", d.Compression == AvifCompression.Lossless, LosslessDescription) ? AvifCompression.Lossless : AvifCompression.Lossy,
-            Quality = o.Quality("ImageQuality", d.Quality, QualityDescription),
-            Effort = o.Int32("Effort", d.Effort, EffortDescription),
+            Compression = compression,
+            Quality = quality,
+            Effort = effort == AutomaticEffort ? (compression == AvifCompression.Lossless ? 5 : 4) : effort,
             ChromaSubsampling = o.Enum("ChromaSubsampling", d.ChromaSubsampling, "Chroma subsampling."),
             BitDepth = o.Optional("BitDepth", d.BitDepth, "Sample precision: 8, 10 or 12."),
 
@@ -236,7 +251,10 @@ internal static class EncoderFactories
             AllowBitDepthReduction = o.Boolean("AllowBitDepthReduction", true, BitDepthReductionDescription),
             ClearTransparentColors = o.Boolean("ClearTransparentColors", d.ClearTransparentColors, "Clears the color of fully transparent pixels."),
             GridTileSize = OptionalSize(o, "GridTile", d.GridTileSize, "of the tiles of a grid image"),
-            AutoTiling = o.Boolean("AutoTiling", d.AutoTiling, "Splits large images into AV1 tiles."),
+
+            // Not the default of the library: the encoder only works on several threads across the tiles of a frame, and
+            // without this a frame of up to 4096 pixels of width is one tile. Every AV1 decoder reads tiles.
+            AutoTiling = o.Boolean("AutoTiling", true, "Splits large images into AV1 tiles, which are encoded and decoded on several threads."),
             PremultiplyAlpha = o.Boolean("PremultiplyAlpha", d.PremultiplyAlpha, "Stores premultiplied alpha."),
             CleanAperture = OptionalRectangle(o, "CleanAperture", d.CleanAperture),
             KeyFrameInterval = o.Int32("KeyFrameInterval", d.KeyFrameInterval, "Frames between key frames of an image sequence."),
@@ -250,23 +268,51 @@ internal static class EncoderFactories
     public static ImageEncoder Heic(OptionSource o)
     {
         var d = new HeicEncoder();
+        var compression = o.Boolean("Lossless", d.Compression == HeicCompression.Lossless, LosslessDescription) ? HeicCompression.Lossless : HeicCompression.Lossy;
+        var quality = o.Quality("ImageQuality", d.Quality, QualityDescription);
+        var optimizeQuantization = o.Boolean("OptimizeQuantization", d.OptimizeQuantization, "Rate-distortion optimized quantization.");
+
+        // Not the default of the library, which is 5: at 3 the encoder takes less than half the time, its files are
+        // within 4 percent, and lossy output is 0.2 to 0.4 dB further from the image.
+        var effort = o.Int32("Effort", 3, EffortDescription);
+        var chroma = o.Enum("ChromaSubsampling", d.ChromaSubsampling, "Chroma subsampling.");
+        var bitDepth = o.Optional("BitDepth", d.BitDepth, "Sample precision: 8, 10 or 12.");
+        var allowBitDepthReduction = o.Boolean("AllowBitDepthReduction", true, BitDepthReductionDescription);
+        var clearTransparentColors = o.Boolean("ClearTransparentColors", d.ClearTransparentColors, "Clears the color of fully transparent pixels.");
+
+        // Not the default of the library: the encoder works on one thread, except across the tiles of a grid, which is
+        // also how cameras store their photos. An image that one tile holds is coded whole.
+        var grid = OptionalSize(o, "GridTile", HeicGridTile, "of the tiles of a grid image, which are encoded and decoded on several threads");
         return new HeicEncoder
         {
-            Compression = o.Boolean("Lossless", d.Compression == HeicCompression.Lossless, LosslessDescription) ? HeicCompression.Lossless : HeicCompression.Lossy,
-            Quality = o.Quality("ImageQuality", d.Quality, QualityDescription),
-            OptimizeQuantization = o.Boolean("OptimizeQuantization", d.OptimizeQuantization, "Rate-distortion optimized quantization."),
-            Effort = o.Int32("Effort", d.Effort, EffortDescription),
-            ChromaSubsampling = o.Enum("ChromaSubsampling", d.ChromaSubsampling, "Chroma subsampling."),
-            BitDepth = o.Optional("BitDepth", d.BitDepth, "Sample precision: 8, 10 or 12."),
+            Compression = compression,
+            Quality = quality,
+            OptimizeQuantization = optimizeQuantization,
+            Effort = effort,
+            ChromaSubsampling = chroma,
+            BitDepth = bitDepth,
 
             // Not the default of the library: see AVIF
-            AllowBitDepthReduction = o.Boolean("AllowBitDepthReduction", true, BitDepthReductionDescription),
-            ClearTransparentColors = o.Boolean("ClearTransparentColors", d.ClearTransparentColors, "Clears the color of fully transparent pixels."),
-            GridTileSize = OptionalSize(o, "GridTile", d.GridTileSize, "of the tiles of a grid image"),
+            AllowBitDepthReduction = allowBitDepthReduction,
+            ClearTransparentColors = clearTransparentColors,
+            GridTileSize = grid is not null && CanBeHeicGrid(compression, chroma, o.ImageSize) ? grid : null,
             KeyFrameInterval = o.Int32("KeyFrameInterval", d.KeyFrameInterval, "Frames between key frames of an image sequence."),
             DurationRounding = o.Enum("DurationRounding", d.DurationRounding, DurationRoundingDescription),
             MetadataHandling = Metadata(o),
         };
+    }
+
+    // A grid with subsampled chroma needs an image of even width, and of even height too unless the chroma is only
+    // halved horizontally: the library refuses any other. Such an image is coded whole, on one thread, rather than not
+    // at all. Lossless output has its chroma at the full resolution.
+    private static bool CanBeHeicGrid(HeicCompression compression, HeicChromaSubsampling chroma, Size? image)
+    {
+        if (image is not { } size || compression == HeicCompression.Lossless || chroma == HeicChromaSubsampling.Ratio444)
+        {
+            return true;
+        }
+
+        return (size.Width & 1) == 0 && ((size.Height & 1) == 0 || chroma == HeicChromaSubsampling.Ratio422);
     }
 #endif
 

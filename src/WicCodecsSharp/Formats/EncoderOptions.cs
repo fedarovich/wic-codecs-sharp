@@ -40,6 +40,12 @@ internal sealed record OptionDefinition(string Name, OptionType Type, object? De
 /// </summary>
 internal abstract class OptionSource
 {
+    /// <summary>
+    /// Gets or sets the size of the image the encoder is built for, when it is known. A default that does not fit every
+    /// image is decided with it.
+    /// </summary>
+    public Size? ImageSize { get; set; }
+
     /// <summary>Reads a VT_BOOL option.</summary>
     public abstract bool Boolean(string name, bool defaultValue, string description);
 

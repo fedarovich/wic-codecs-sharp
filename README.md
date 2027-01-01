@@ -182,9 +182,9 @@ HEIC; the x86 and the ARM64 codec are about 11 MB.
 
 What the build for AVX2 gains, on one thread at 1024² on the machine of the
 [benchmark results](#benchmark-results): JPEG encodes in 27 percent less time and decodes in 19 percent less; BMP
-and TGA decode in 19 percent less; DNG, HEIC and JPEG 2000 gain 9 to 15 percent; decoding AVIF, WebP, OpenEXR and
-PNG and encoding JPEG XL and WebP gain around 6. Encoding PNG, TIFF, QOI, AVIF and HEIC does not change, and
-decoding PSD takes 9 percent longer.
+and TGA decode in 19 percent less; DNG, HEIC and JPEG 2000 gain 9 to 15 percent; decoding WebP, OpenEXR and PNG
+and encoding JPEG XL and WebP gain around 6, and decoding AVIF 3. Encoding PNG, TIFF, QOI, AVIF and HEIC does not
+change, and decoding PSD takes 9 percent longer.
 
 The x86 codec and the x64 codec of the ARM64 installer, which runs emulated, are built for every processor only.
 
@@ -199,14 +199,23 @@ called on the thread that called the codec.
 | JPEG | the inverse DCT, the upsampling and the color conversion; the entropy decoding stays on one thread | the color conversion, the DCT and the quantization; the entropy coding stays on one thread |
 | JPEG 2000 | the code-blocks and the wavelet transform | the same |
 | JPEG XL | the groups of the image | the groups |
-| HEIC | the tiles and rows of blocks a file marks as independent, and the filters | one thread |
-| AVIF | the filters after the decoding, and the tiles of a file that has several | one thread |
+| HEIC | the tiles and rows of blocks a file marks as independent, and the filters | the tiles of a grid, which an image larger than 512 by 512 pixels is written as (`GridTileWidth`, `GridTileHeight`) |
+| AVIF | the filters after the decoding, and the tiles of a file that has several | the tiles of a frame, which has two from 524,288 pixels and up to eight (`AutoTiling`) |
 | OpenEXR | the chunks | the chunks |
 | TIFF | strips and tiles compressed with LZW, Deflate or CCITT | strips and tiles compressed with LZW or Deflate |
 | DDS, KTX 2.0 | one thread | the blocks of the compressed textures |
 
 Every other format, PNG, WebP, GIF, DNG and the formats that store pixels as they are among them, works on the
 thread of the caller. [What the threads gain](#what-the-threads-gain).
+
+The HEVC and the AV1 encoder only divide their work where the file is divided, so the encoders divide the file
+unless an option says otherwise. The tiles of an AVIF frame are part of one image, which every AV1 decoder reads.
+An HEIC grid is what cameras write: tiles of 512 by 512 pixels, each a picture of its own, which a reader puts
+together. A lossy HEIC image of odd width or height cannot be a grid, because its colors are stored at half the
+resolution: it is written whole, on one thread. So are the frames of an HEIC image sequence. The tiles of a grid
+are compressed apart, so at a low quality their edges can show in a lossy HEIC: `GridTileWidth` and
+`GridTileHeight` 0 write the image whole.
+[What the tiles and the effort gain](#the-tiles-and-the-effort-of-avif-and-heic).
 
 By default an image takes **one thread per processor core, at most 8**: the two logical processors of a core add
 little to this work, the formats gain little beyond 8, and the codecs run inside other programs, which often open
@@ -470,14 +479,14 @@ read from the first frame. Qualities follow the WIC convention: a `VT_R4` from 0
 |---|---|---|---|
 | `Lossless` | `VT_BOOL` | true | Lossless compression. |
 | `ImageQuality` | `VT_R4` | 0.75 | Quality of lossy compression. From 0 to 1. |
-| `Effort` | `VT_I4` | 5 | Compression effort: higher is slower and smaller. |
+| `Effort` | `VT_I4` | -1 | Compression effort, 0 to 9: higher is slower and smaller; -1 = 5 for lossless and 4 for lossy output. |
 | `ChromaSubsampling` | `VT_UI1` | 0 | Chroma subsampling. (0 = Auto, 1 = Ratio444, 2 = Ratio422, 3 = Ratio420) |
 | `BitDepth` | `VT_I4` | 0 | Sample precision: 8, 10 or 12. 0 = automatic. |
 | `AllowBitDepthReduction` | `VT_BOOL` | true | Allows samples to be reduced to the bit depth the format stores. |
 | `ClearTransparentColors` | `VT_BOOL` | false | Clears the color of fully transparent pixels. |
 | `GridTileWidth` | `VT_I4` | 0 | Width of the tiles of a grid image; 0 = none. |
 | `GridTileHeight` | `VT_I4` | 0 | Height of the tiles of a grid image; 0 = none. |
-| `AutoTiling` | `VT_BOOL` | false | Splits large images into AV1 tiles. |
+| `AutoTiling` | `VT_BOOL` | true | Splits large images into AV1 tiles, which are encoded and decoded on several threads. |
 | `PremultiplyAlpha` | `VT_BOOL` | false | Stores premultiplied alpha. |
 | `CleanApertureX` | `VT_I4` | 0 | Left of the displayed area. |
 | `CleanApertureY` | `VT_I4` | 0 | Top of the displayed area. |
@@ -510,13 +519,13 @@ read from the first frame. Qualities follow the WIC convention: a `VT_R4` from 0
 | `Lossless` | `VT_BOOL` | true | Lossless compression. |
 | `ImageQuality` | `VT_R4` | 0.75 | Quality of lossy compression. From 0 to 1. |
 | `OptimizeQuantization` | `VT_BOOL` | false | Rate-distortion optimized quantization. |
-| `Effort` | `VT_I4` | 5 | Compression effort: higher is slower and smaller. |
+| `Effort` | `VT_I4` | 3 | Compression effort: higher is slower and smaller. |
 | `ChromaSubsampling` | `VT_UI1` | 0 | Chroma subsampling. (0 = Auto, 1 = Ratio444, 2 = Ratio422, 3 = Ratio420) |
 | `BitDepth` | `VT_I4` | 0 | Sample precision: 8, 10 or 12. 0 = automatic. |
 | `AllowBitDepthReduction` | `VT_BOOL` | true | Allows samples to be reduced to the bit depth the format stores. |
 | `ClearTransparentColors` | `VT_BOOL` | false | Clears the color of fully transparent pixels. |
-| `GridTileWidth` | `VT_I4` | 0 | Width of the tiles of a grid image; 0 = none. |
-| `GridTileHeight` | `VT_I4` | 0 | Height of the tiles of a grid image; 0 = none. |
+| `GridTileWidth` | `VT_I4` | 512 | Width of the tiles of a grid image, which are encoded and decoded on several threads; 0 = none. |
+| `GridTileHeight` | `VT_I4` | 512 | Height of the tiles of a grid image, which are encoded and decoded on several threads; 0 = none. |
 | `KeyFrameInterval` | `VT_I4` | 0 | Frames between key frames of an image sequence. |
 | `DurationRounding` | `VT_UI1` | 0 | What happens to a frame duration the format cannot store. (0 = RequireExact, 1 = RoundToNearest) |
 | `MetadataHandling` | `VT_UI1` | 1 | What happens to metadata the format cannot store. (0 = Strict, 1 = DiscardUnsupported, 2 = Strip) |
@@ -852,7 +861,9 @@ dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter * --jo
 Measured on 2026-12-31 with `--job short`, on an AMD Ryzen 7 3700X (8 cores, 16 threads) with Windows 11
 (10.0.26300), .NET 11.0.1, x64 and BenchmarkDotNet 0.15.8. The image is a synthetic, photo-like square: gradients,
 edges and a little noise, fully opaque. Every encoder runs with its default options unless a table names the way of
-writing, and the codecs with the eight [threads](#threads) they take on this machine by default.
+writing, and the codecs with the eight [threads](#threads) they take on this machine by default. The rows of AVIF
+and HEIC were measured again on 2027-01-01, the same way, when their encoders got
+[tiles and a lower effort](#the-tiles-and-the-effort-of-avif-and-heic).
 
 Three iterations make these numbers approximate: read a difference of a few percent as no difference. A time is the
 mean of one whole operation: for decoding, create the decoder, open the file and copy the pixels of the frame; for
@@ -935,14 +946,14 @@ machine by default. In parentheses: the time with eight threads divided by the t
 
 | Format | 1024² one thread | 1024² eight threads | 4096² one thread | 4096² eight threads |
 |---|---:|---:|---:|---:|
-| Avif | 164 ms | 164 ms (1.00×) | 2.47 s | 1.24 s (0.50×) |
+| Avif | 148 ms | 40.6 ms (0.27×) | 2.22 s | 315 ms (0.14×) |
 | Bmp | 2.46 ms | 2.40 ms (0.98×) | 34.0 ms | 31.2 ms (0.92×) |
 | Cineon | 14.8 ms | 14.8 ms (1.00×) | 222 ms | 222 ms (1.00×) |
 | Dds | 2.20 ms | 2.28 ms (1.04×) | 34.2 ms | 31.4 ms (0.92×) |
 | Dng | 94.4 ms | 94.2 ms (1.00×) | 1.48 s | 1.49 s (1.01×) |
 | Dpx | 5.00 ms | 5.26 ms (1.05×) | 66.4 ms | 67.0 ms (1.01×) |
 | Gif | 5.71 ms | 5.60 ms (0.98×) | 90.9 ms | 91.9 ms (1.01×) |
-| Heic | 100 ms | 22.0 ms (0.22×) | 1.23 s | 252 ms (0.21×) |
+| Heic | 80.8 ms | 23.7 ms (0.29×) | 1.21 s | 194 ms (0.16×) |
 | Jpeg | 2.32 ms | 2.11 ms (0.91×) | 29.6 ms | 28.1 ms (0.95×) |
 | Jpeg2000 | 7.61 ms | 1.78 ms (0.23×) | 15.0 ms | 6.69 ms (0.45×) |
 | JpegXl | 22.8 ms | 8.72 ms (0.38×) | 57.6 ms | 57.0 ms (0.99×) |
@@ -961,8 +972,9 @@ machine by default. In parentheses: the time with eight threads divided by the t
   an eighth of it to make a thumbnail of 256 pixels, and is decoded whole. Decoded whole, the 4096² image took about
   115 ms on eight threads and 350 ms on one in a separate measurement.
 - The time of a JPEG thumbnail is the entropy decoding of the whole file, which stays on one thread.
-- A raw photo (DNG) is developed whole and on one thread, and AVIF decodes slowly: more than a second for 16
-  megapixels. The previews and thumbnails stored in such files are not read (see [Limitations](#limitations)).
+- A raw photo (DNG) is developed whole and on one thread, a second and a half for 16 megapixels, and AVIF and HEIC
+  are decoded whole, in 0.3 and 0.2 seconds. The previews and thumbnails stored in such files are not read (see
+  [Limitations](#limitations)).
 - A BMP takes two to three times as long as with the decoder of Windows, and the other formats that store pixels as
   they are take as long as a BMP: the frame is decoded whole into memory of its own before WIC reduces it.
 
@@ -976,9 +988,9 @@ Decoding:
 
 | Format | 1024² one thread | 1024² eight threads | 4096² one thread | 4096² eight threads |
 |---|---:|---:|---:|---:|
-| Avif | 163 ms | 162 ms (0.99×) | 2.45 s | 1.24 s (0.50×) |
+| Avif | 147 ms | 39.0 ms (0.27×) | 2.21 s | 314 ms (0.14×) |
 | Dds | 926 µs | 939 µs (1.01×) | 22.6 ms | 21.6 ms (0.95×) |
-| Heic | 98.8 ms | 19.4 ms (0.20×) | 1.21 s | 237 ms (0.20×) |
+| Heic | 79.7 ms | 21.8 ms (0.27×) | 1.19 s | 182 ms (0.15×) |
 | Jpeg | 3.31 ms | 2.30 ms (0.69×) | 48.2 ms | 32.4 ms (0.67×) |
 | Jpeg2000 | 85.8 ms | 16.8 ms (0.20×) | 1.35 s | 283 ms (0.21×) |
 | JpegXl | 169 ms | 32.2 ms (0.19×) | 2.59 s | 429 ms (0.17×) |
@@ -992,7 +1004,9 @@ Encoding:
 
 | Format | 1024² one thread | 1024² eight threads | 4096² one thread | 4096² eight threads |
 |---|---:|---:|---:|---:|
+| Avif | 3.43 s | 921 ms (0.27×) | 54.8 s | 7.58 s (0.14×) |
 | Dds | 2.57 ms | 2.59 ms (1.01×) | 39.9 ms | 39.8 ms (1.00×) |
+| Heic | 1.00 s | 278 ms (0.28×) | 15.9 s | 2.18 s (0.14×) |
 | Jpeg | 5.71 ms | 2.33 ms (0.41×) | 92.5 ms | 34.7 ms (0.38×) |
 | Jpeg2000 | 148 ms | 25.1 ms (0.17×) | 2.29 s | 393 ms (0.17×) |
 | JpegXl | 521 ms | 139 ms (0.27×) | 6.04 s | 1.03 s (0.17×) |
@@ -1001,9 +1015,11 @@ Encoding:
 | Tiff | 60.6 ms | 10.6 ms (0.17×) | 893 ms | 157 ms (0.18×) |
 
 PNG and WebP stand for the formats that work on one thread. DDS and KTX 2.0 store the pixels as they are unless a
-block compression is chosen, and only the block compressions are divided. AVIF decodes its filters on several
-threads, which shows at 4096². With 16 threads, the logical processors of this machine, a separate measurement
-gained another 5 to 30 percent on the formats above, and nothing on JPEG.
+block compression is chosen, and only the block compressions are divided. The AVIF and HEIC files are lossless and
+in tiles, as their encoders write them by default: four tiles at 1024² for both, and eight for AVIF and 64 for
+HEIC at 4096². An encoder of the two divides nothing but the tiles, so four tiles keep four threads busy. With 16
+threads, the logical processors of this machine, a separate measurement gained another 5 to 30 percent on the
+formats above, and nothing on JPEG; AVIF and HEIC were not divided for encoding then, and were not part of it.
 
 #### What the profile gains
 
@@ -1014,10 +1030,10 @@ Decoding:
 
 | Format | 1024² without | 1024² with the profile | 4096² without | 4096² with the profile |
 |---|---:|---:|---:|---:|
-| Avif | 168 ms | 146 ms (0.87×) | 1.28 s | 1.12 s (0.87×) |
+| Avif | 42.9 ms | 38.8 ms (0.91×) | 337 ms | 310 ms (0.92×) |
 | Bmp | 518 µs | 541 µs (1.04×) | | |
 | Gif | 3.44 ms | 3.34 ms (0.97×) | | |
-| Heic | 20.0 ms | 17.3 ms (0.86×) | 232 ms | 229 ms (0.99×) |
+| Heic | 23.0 ms | 21.8 ms (0.95×) | 179 ms | 176 ms (0.98×) |
 | Jpeg | 2.28 ms | 2.28 ms (1.00×) | 32.6 ms | 31.9 ms (0.98×) |
 | Jpeg2000 | 17.1 ms | 16.0 ms (0.94×) | 280 ms | 272 ms (0.97×) |
 | JpegXl | 29.4 ms | 28.6 ms (0.97×) | 390 ms | 392 ms (1.01×) |
@@ -1040,14 +1056,16 @@ Encoding:
 | Tiff | 10.2 ms | 10.3 ms (1.01×) | 154 ms | 153 ms (0.99×) |
 | WebP | 423 ms | 421 ms (1.00×) | | |
 
-Over the 20 cases at 1024² the profile takes 4.4 percent off the time (the geometric mean of the ratios is 0.956), and
-over the 14 at 4096² 4.2 percent. The gain is in the codecs with much code that runs on every pixel: GIF with its
+Over the 20 cases at 1024² the profile takes 3.8 percent off the time (the geometric mean of the ratios is 0.962), and
+over the 14 at 4096² 3.9 percent. The gain is in the codecs with much code that runs on every pixel: GIF with its
 color reduction, JPEG 2000, AVIF, HEIC and WebP. Two runs of the same build differ by up to 3 percent, and by 5 for
 JPEG and TIFF encoding at 4096²; BMP at 1024² takes half a millisecond, where 4 percent are 23 µs.
 
 The profile was recorded on these benchmarks, so the formats, sizes and options measured here are the ones it knows
-best; other images may gain less. The other tables of the native build were measured before the profile, and the
-codec the JIT compiles, in the tables against the library, does not use it.
+best; other images may gain less. It was recorded before the encoders of AVIF and HEIC wrote tiles with a lower
+effort: the files of the two rows above are the new ones, the profile is the old one. The other tables of the
+native build were measured before the profile, but for their rows of AVIF and HEIC, and the codec the JIT compiles,
+in the tables against the library, does not use it.
 
 #### Against the imaging library called directly
 
@@ -1077,8 +1095,8 @@ Decoding:
 | Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Ani | | 312 µs | 336 µs (1.08×) | | | | |
-| Avif | lossless | 9.91 ms | 10.1 ms (1.02×) | 151 ms | 146 ms (0.97×) | 1.11 s | 1.10 s (1.00×) |
-| Avif | lossy | 700 µs | 732 µs (1.05×) | 12.4 ms | 12.1 ms (0.98×) | 119 ms | 118 ms (0.99×) |
+| Avif | lossless | 9.88 ms | 9.91 ms (1.00×) | 39.3 ms | 39.9 ms (1.02×) | 319 ms | 309 ms (0.97×) |
+| Avif | lossy | 750 µs | 767 µs (1.02×) | 4.61 ms | 4.18 ms (0.91×) | 48.2 ms | 45.1 ms (0.93×) |
 | Bmp | | 41.2 µs | 67.1 µs (1.63×) | 418 µs | 503 µs (1.20×) | 13.5 ms | 12.1 ms (0.90×) |
 | Cineon | | 529 µs | 550 µs (1.04×) | 8.20 ms | 8.35 ms (1.02×) | 136 ms | 133 ms (0.98×) |
 | Cur | | 293 µs | 323 µs (1.10×) | | | | |
@@ -1086,8 +1104,8 @@ Decoding:
 | Dng | | 5.36 ms | 5.45 ms (1.02×) | 86.4 ms | 87.7 ms (1.01×) | 1.38 s | 1.40 s (1.02×) |
 | Dpx | | 189 µs | 209 µs (1.11×) | 3.05 ms | 3.07 ms (1.01×) | 50.9 ms | 50.5 ms (0.99×) |
 | Gif | | 310 µs | 326 µs (1.05×) | 3.32 ms | 3.38 ms (1.02×) | 68.5 ms | 66.6 ms (0.97×) |
-| Heic | lossless | 2.34 ms | 2.39 ms (1.02×) | 16.2 ms | 15.9 ms (0.98×) | 218 ms | 203 ms (0.93×) |
-| Heic | lossy | 741 µs | 772 µs (1.04×) | 6.44 ms | 6.77 ms (1.05×) | 95.3 ms | 88.7 ms (0.93×) |
+| Heic | lossless | 2.40 ms | 2.39 ms (0.99×) | 22.3 ms | 21.9 ms (0.98×) | 180 ms | 169 ms (0.93×) |
+| Heic | lossy | 660 µs | 689 µs (1.04×) | 7.25 ms | 7.21 ms (0.99×) | 65.4 ms | 61.8 ms (0.94×) |
 | Ico | | 293 µs | 320 µs (1.09×) | | | | |
 | Jpeg | lossless | 1.48 ms | 1.50 ms (1.02×) | 23.3 ms | 23.4 ms (1.00×) | 375 ms | 373 ms (1.00×) |
 | Jpeg | lossy | 188 µs | 208 µs (1.11×) | 2.56 ms | 2.25 ms (0.88×) | 33.9 ms | 31.4 ms (0.93×) |
@@ -1114,8 +1132,8 @@ Encoding:
 | Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Ani | | 9.45 ms | 9.62 ms (1.02×) | | | | |
-| Avif | lossless | 257 ms | 257 ms (1.00×) | 3.58 s | 3.57 s (1.00×) | 28.5 s | 29.2 s (1.03×) |
-| Avif | lossy | 229 ms | 230 ms (1.00×) | 3.16 s | 3.16 s (1.00×) | 24.1 s | 24.1 s (1.00×) |
+| Avif | lossless | 262 ms | 262 ms (1.00×) | 980 ms | 974 ms (0.99×) | 8.07 s | 8.10 s (1.00×) |
+| Avif | lossy | 121 ms | 121 ms (1.00×) | 534 ms | 535 ms (1.00×) | 4.74 s | 4.84 s (1.02×) |
 | Bmp | | 66.0 µs | 97.1 µs (1.47×) | 1.17 ms | 1.31 ms (1.12×) | 20.6 ms | 17.6 ms (0.85×) |
 | Cineon | | 1.12 ms | 1.07 ms (0.95×) | 16.9 ms | 17.6 ms (1.04×) | 272 ms | 280 ms (1.03×) |
 | Cur | | 9.38 ms | 9.41 ms (1.00×) | | | | |
@@ -1123,8 +1141,8 @@ Encoding:
 | Dng | | 2.71 ms | 2.75 ms (1.02×) | 42.5 ms | 43.1 ms (1.01×) | 669 ms | 675 ms (1.01×) |
 | Dpx | | 414 µs | 392 µs (0.95×) | 5.99 ms | 6.53 ms (1.09×) | 101 ms | 105 ms (1.05×) |
 | Gif | | 3.21 ms | 3.29 ms (1.02×) | 19.8 ms | 20.8 ms (1.05×) | 254 ms | 267 ms (1.05×) |
-| Heic | lossless | 133 ms | 135 ms (1.02×) | 2.12 s | 2.13 s (1.00×) | 32.6 s | 32.7 s (1.00×) |
-| Heic | lossy | 114 ms | 111 ms (0.98×) | 1.74 s | 1.75 s (1.01×) | 27.3 s | 27.2 s (1.00×) |
+| Heic | lossless | 61.9 ms | 61.9 ms (1.00×) | 255 ms | 255 ms (1.00×) | 2.05 s | 2.06 s (1.00×) |
+| Heic | lossy | 46.5 ms | 46.6 ms (1.00×) | 193 ms | 194 ms (1.01×) | 1.55 s | 1.56 s (1.01×) |
 | Ico | | 9.35 ms | 9.41 ms (1.01×) | | | | |
 | Jpeg | lossless | 2.35 ms | 2.40 ms (1.02×) | 35.4 ms | 35.9 ms (1.02×) | 555 ms | 561 ms (1.01×) |
 | Jpeg | lossy | 197 µs | 275 µs (1.40×) | 2.10 ms | 2.16 ms (1.03×) | 32.2 ms | 33.2 ms (1.03×) |
@@ -1167,7 +1185,8 @@ What the lossy way changes for the codec:
   benchmarks is synthetic, with smooth gradients and little noise, which a lossy encoder stores in far fewer bytes
   than a photo: read the ratios as those of this image.
 - **Encoding.** Lossy is faster everywhere but in OpenEXR at 256²: 2 to 21 times for WebP, JPEG XL, JPEG, TIFF and
-  JPEG 2000, 1.4 to 1.6 times for OpenEXR from 1024², and 11 to 18 percent for AVIF and HEIC.
+  JPEG 2000, 1.7 to 2.2 times for AVIF, whose lossy way takes a lower effort, 1.4 to 1.6 times for OpenEXR from
+  1024², and 1.3 times for HEIC.
 - **Decoding.** A lossy file decodes faster: 7 to 14 times for AVIF and JPEG, 1.7 to 7 times for HEIC, JPEG 2000,
   JPEG XL and WebP. Not in OpenEXR, where DWAA takes about twice as long as Zip, and not in TIFF, where JPEG strips
   take 10 to 45 percent longer than the lossless ones.
@@ -1175,6 +1194,33 @@ What the lossy way changes for the codec:
 The tables of the other sections use the defaults, which are the lossless way for all of these formats but JPEG.
 The texture formats DDS and KTX 2.0 have one row: their lossy way is a block compression for graphics hardware,
 chosen with the texture format.
+
+#### The tiles and the effort of AVIF and HEIC
+
+The HEVC and the AV1 encoder of the imaging library search long for the smallest file, and with the defaults of the
+library on one thread. The codecs do not take those defaults. An image is divided into tiles, which are encoded on
+several [threads](#threads) (`AutoTiling` for AVIF, `GridTileWidth` and `GridTileHeight` for HEIC), and the
+`Effort` is lower: 3 for HEIC and 4 for lossy AVIF, where the library takes 5. Lossless AVIF stays at 5, below which
+its files are half as large again.
+
+The codec at 4096², compiled by the JIT, with the defaults of the library (measured on 2026-12-31, when they were
+those of the codec) and with its own:
+
+| Format | Way | Library defaults | Codec defaults | File, library defaults | File, codec defaults |
+|---|---|---:|---:|---:|---:|
+| Avif | lossless | 29.2 s | 8.10 s | 13.4 MB | 13.4 MB |
+| Avif | lossy | 24.1 s | 4.84 s | 210 KB | 214 KB |
+| Heic | lossless | 32.7 s | 2.06 s | 21.6 MB | 22.3 MB |
+| Heic | lossy | 27.2 s | 1.56 s | 3.79 MB | 3.70 MB |
+
+- The files stay within 4 percent. The lossy HEIC is 0.2 dB further from the image (a PSNR of 43.2 dB against
+  43.4 dB), the lossy AVIF as close as before (39.7 dB).
+- An image of less than 524,288 pixels is one AVIF tile, and an HEIC image of up to 512 by 512 pixels is not a grid:
+  there only the effort counts. At 256² HEIC takes 62 ms instead of 135 ms lossless and 47 ms instead of 111 ms
+  lossy, lossy AVIF 121 ms instead of 230 ms, and lossless AVIF as long as before.
+- The tiles are decoded on several threads too. AVIF decodes 2.6 to 3.7 times faster from 1024², and HEIC 1.2 to
+  1.4 times faster at 4096². At 1024² HEIC decodes 7 percent slower lossy and 38 percent slower lossless: the four
+  tiles of the grid keep four threads busy, where the rows of blocks of a whole image kept eight.
 
 #### File sizes
 
@@ -1184,8 +1230,8 @@ the file of the codec divided by the size of the file of Windows.
 | Format | Way | Pixels | 256² Windows | 256² codec | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
 |---|---|---|---:|---:|---:|---:|---:|---:|
 | Ani | | 32-bit | | 72.5 KB | | | | |
-| Avif | lossless | 32-bit | | 68.2 KB | | 933 KB | | 13.4 MB |
-| Avif | lossy | 32-bit | | 992 B | | 14.2 KB | | 210 KB |
+| Avif | lossless | 32-bit | | 68.2 KB | | 932 KB | | 13.4 MB |
+| Avif | lossy | 32-bit | | 1.04 KB | | 14.4 KB | | 214 KB |
 | Bmp | | 32-bit | | 256 KB | | 4.00 MB | | 64.0 MB |
 | Bmp | | 24-bit | 192 KB | 192 KB (1.00×) | 3.00 MB | 3.00 MB (1.00×) | 48.0 MB | 48.0 MB (1.00×) |
 | Cineon | | 24-bit | | 258 KB | | 4.00 MB | | 64.0 MB |
@@ -1194,8 +1240,8 @@ the file of the codec divided by the size of the file of Windows.
 | Dng | | 24-bit | | 98.5 KB | | 1.51 MB | | 24.1 MB |
 | Dpx | | 32-bit | | 200 KB | | 3.01 MB | | 48.0 MB |
 | Gif | | 32-bit | | 27.5 KB | | 232 KB | | 4.37 MB |
-| Heic | lossless | 32-bit | | 89.4 KB | | 1.36 MB | | 21.6 MB |
-| Heic | lossy | 32-bit | | 15.6 KB | | 246 KB | | 3.79 MB |
+| Heic | lossless | 32-bit | | 93.1 KB | | 1.41 MB | | 22.3 MB |
+| Heic | lossy | 32-bit | | 15.8 KB | | 242 KB | | 3.70 MB |
 | Ico | | 32-bit | | 72.4 KB | | | | |
 | Jpeg | lossless | 24-bit | | 97.3 KB | | 1.51 MB | | 24.2 MB |
 | Jpeg | lossy | 24-bit | 9.66 KB | 6.95 KB (0.72×) | 128 KB | 88.0 KB (0.69×) | 1.91 MB | 1.27 MB (0.66×) |
@@ -1245,8 +1291,8 @@ Decoding:
 | Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Ani | | 7.98 KB | 16.1 KB | | | | |
-| Avif | lossless | 15.2 KB | 27.2 KB | 3.02 MB | 29.7 KB | 170 MB | 119 MB |
-| Avif | lossy | 19.8 KB | 31.9 KB | 3.02 MB | 32.7 KB | 96.7 MB | 48.7 MB |
+| Avif | lossless | 15.2 KB | 26.9 KB | 3.02 MB | 1.04 MB | 170 MB | 119 MB |
+| Avif | lossy | 20.0 KB | 32.0 KB | 3.03 MB | 40.2 KB | 97.3 MB | 49.3 MB |
 | Bmp | | 4.88 KB | 14.8 KB | 4.89 KB | 14.8 KB | 52.0 MB | 14.6 KB |
 | Cineon | | 4.29 KB | 13.9 KB | 4.42 KB | 13.6 KB | 84.0 MB | 15.5 KB |
 | Cur | | 5.49 KB | 13.6 KB | | | | |
@@ -1254,8 +1300,8 @@ Decoding:
 | Dng | | 30.5 KB | 52.4 KB | 4.15 MB | 4.17 MB | 258 MB | 258 MB |
 | Dpx | | 3.92 KB | 13.2 KB | 3.94 KB | 13.3 KB | 36.0 MB | 13.5 KB |
 | Gif | | 5.43 KB | 14.7 KB | 5.45 KB | 15.1 KB | 116 MB | 52.0 MB |
-| Heic | lossless | 31.0 KB | 43.1 KB | 6.55 MB | 3.56 MB | 207 MB | 163 MB |
-| Heic | lossy | 32.0 KB | 44.2 KB | 44.5 KB | 56.4 KB | 100 MB | 52.1 MB |
+| Heic | lossless | 31.0 KB | 43.2 KB | 3.06 MB | 78.2 KB | 88.0 MB | 40.0 MB |
+| Heic | lossy | 31.8 KB | 44.0 KB | 63.4 KB | 79.2 KB | 51.1 MB | 3.11 MB |
 | Ico | | 5.49 KB | 13.6 KB | | | | |
 | Jpeg | lossless | 10.5 KB | 19.2 KB | 10.7 KB | 19.0 KB | 36.0 MB | 26.2 KB |
 | Jpeg | lossy | 36.8 KB | 45.5 KB | 44.1 KB | 52.7 KB | 44.1 MB | 93.5 KB |
@@ -1282,8 +1328,8 @@ Encoding:
 | Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Ani | | 273 KB | 215 KB | | | | |
-| Avif | lossless | 242 KB | 68.9 KB | 6.49 MB | 4.57 MB | 333 MB | 301 MB |
-| Avif | lossy | 51.5 KB | 68.7 KB | 70.7 KB | 75.8 KB | 176 MB | 176 MB |
+| Avif | lossless | 242 KB | 88.7 KB | 13.8 MB | 11.9 MB | 357 MB | 325 MB |
+| Avif | lossy | 50.2 KB | 67.1 KB | 2.62 MB | 2.63 MB | 182 MB | 182 MB |
 | Bmp | | 457 KB | 26.0 KB | 7.76 MB | 25.9 KB | 127 MB | 25.9 KB |
 | Cineon | | 966 KB | 17.1 KB | 8.19 MB | 17.0 KB | 132 MB | 20.5 KB |
 | Cur | | 270 KB | 210 KB | | | | |
@@ -1291,8 +1337,8 @@ Encoding:
 | Dng | | 333 KB | 53.1 KB | 6.40 MB | 474 KB | 55.2 MB | 7.04 MB |
 | Dpx | | 462 KB | 24.6 KB | 8.14 MB | 24.3 KB | 140 MB | 25.8 KB |
 | Gif | | 103 KB | 36.8 KB | 469 KB | 37.2 KB | 16.0 MB | 41.8 KB |
-| Heic | lossless | 213 KB | 37.8 KB | 11.5 MB | 7.55 MB | 440 MB | 376 MB |
-| Heic | lossy | 37.7 KB | 38.5 KB | 4.47 MB | 4.05 MB | 291 MB | 283 MB |
+| Heic | lossless | 212 KB | 41.1 KB | 17.4 MB | 13.5 MB | 149 MB | 85.5 MB |
+| Heic | lossy | 37.0 KB | 37.6 KB | 7.01 MB | 6.58 MB | 44.9 MB | 37.0 MB |
 | Ico | | 270 KB | 210 KB | | | | |
 | Jpeg | lossless | 225 KB | 48.2 KB | 4.04 MB | 48.4 KB | 66.6 MB | 57.7 KB |
 | Jpeg | lossy | 86.6 KB | 81.6 KB | 262 KB | 85.4 KB | 44.0 MB | 40.1 MB |

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Meziantou.Framework.Imaging;
+using Meziantou.Framework.Imaging.Formats;
 using WicCodecsSharp.Formats;
 using WicCodecsSharp.Interop;
 using WicCodecsSharp.Tests.Infrastructure;
@@ -496,6 +497,151 @@ public class EncoderTests
 
         await Assert.That(duringEncoding).IsGreaterThan(1);
         await Assert.That(afterCommit).IsEqualTo(1);
+    }
+
+#if !NO_HEIC_SUPPORT
+    // The sizes an HEIC grid of 512x512 tiles must cope with: even and odd sides, above a tile in one direction or both
+    public static IEnumerable<(int Width, int Height, bool Lossless, byte Chroma, bool Grid)> HeicGridCases()
+    {
+        if (FormatRegistry.Find("Heic") is null)
+        {
+            yield break;
+        }
+
+        const byte Default = (byte)HeicChromaSubsampling.Auto;
+        yield return (700, 600, false, Default, true);
+        yield return (701, 600, false, Default, false);
+        yield return (700, 601, false, Default, false);
+        yield return (701, 601, false, Default, false);
+        yield return (700, 601, false, (byte)HeicChromaSubsampling.Ratio422, true);
+        yield return (701, 600, false, (byte)HeicChromaSubsampling.Ratio422, false);
+        yield return (701, 601, false, (byte)HeicChromaSubsampling.Ratio444, true);
+        yield return (701, 601, true, Default, true);
+        yield return (1, 700, false, Default, false);
+        yield return (512, 512, false, Default, false);
+        yield return (514, 64, false, Default, true);
+    }
+
+    [Test]
+    [MethodDataSource(nameof(HeicGridCases))]
+    public async Task Heic_encoder_writes_a_grid_where_the_image_allows_one_and_a_whole_image_elsewhere(int width, int height, bool lossless, byte chroma, bool grid)
+    {
+        var format = Samples.Format("Heic");
+        using var gradient = Samples.Gradient(width, height, alpha: false);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+        var options = new Dictionary<string, object> { ["Lossless"] = lossless, ["ChromaSubsampling"] = chroma, ["Effort"] = 0 };
+
+        var data = TestEncoder.Encode(format, new SourceFrame(source, options));
+
+        var decoded = Samples.ReferenceDecode(data, PixelFormat.Bgra32);
+        await Assert.That((decoded.Width, decoded.Height)).IsEqualTo((width, height));
+        await Assert.That(data.AsSpan().IndexOf("grid"u8) >= 0).IsEqualTo(grid);
+        if (lossless)
+        {
+            await Assert.That(decoded.Pixels.AsSpan().SequenceEqual(source.Pixels)).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task Heic_encoder_writes_a_whole_image_when_the_grid_is_turned_off()
+    {
+        if (FormatRegistry.Find("Heic") is not { } format)
+        {
+            return;
+        }
+
+        using var gradient = Samples.Gradient(700, 600, alpha: false);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+        var options = new Dictionary<string, object> { ["GridTileWidth"] = 0, ["GridTileHeight"] = 0, ["Effort"] = 0 };
+
+        var data = TestEncoder.Encode(format, new SourceFrame(source, options));
+
+        await Assert.That(data.AsSpan().IndexOf("grid"u8) >= 0).IsFalse();
+        await Assert.That(Samples.ReferenceDecode(data, PixelFormat.Bgra32).Width).IsEqualTo(700);
+    }
+
+    [Test]
+    public async Task Heic_encoder_writes_an_image_sequence_of_odd_size()
+    {
+        if (FormatRegistry.Find("Heic") is not { } format)
+        {
+            return;
+        }
+
+        using var first = Samples.Gradient(701, 601, alpha: false);
+        using var second = Samples.Gradient(701, 601, alpha: false, seed: 1);
+        var options = new Dictionary<string, object> { ["Lossless"] = false, ["Effort"] = 0 };
+
+        var data = TestEncoder.Encode(
+            format,
+            new SourceFrame(Samples.ToBuffer(first, PixelFormat.Bgra32), options),
+            new SourceFrame(Samples.ToBuffer(second, PixelFormat.Bgra32), options));
+
+        using var stream = new MemoryStream(data);
+        var info = Image.Identify(stream);
+        await Assert.That((info.Width, info.Height)).IsEqualTo((701, 601));
+    }
+
+#endif
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Avif_encoder_splits_a_large_image_into_tiles_and_keeps_its_pixels(bool lossless)
+    {
+        var format = Samples.Format("Avif");
+
+        // Large enough for two tiles, with an odd width
+        using var gradient = Samples.Gradient(1025, 520, alpha: false);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+        var tiled = new Dictionary<string, object> { ["Lossless"] = lossless, ["Effort"] = 0 };
+        var whole = new Dictionary<string, object>(tiled) { ["AutoTiling"] = false };
+
+        var data = TestEncoder.Encode(format, new SourceFrame(source, tiled));
+        var reference = TestEncoder.Encode(format, new SourceFrame(source, whole));
+
+        var decoded = Samples.ReferenceDecode(data, PixelFormat.Bgra32);
+        await Assert.That((decoded.Width, decoded.Height)).IsEqualTo((1025, 520));
+
+        // The tiles are coded apart, so the file differs from the one without them
+        await Assert.That(data.AsSpan().SequenceEqual(reference)).IsFalse();
+        if (lossless)
+        {
+            await Assert.That(decoded.Pixels.AsSpan().SequenceEqual(source.Pixels)).IsTrue();
+        }
+        else
+        {
+            var other = Samples.ReferenceDecode(reference, PixelFormat.Bgra32);
+            await Assert.That(Samples.MaxDifference(decoded.Pixels, source.Pixels) <= Samples.MaxDifference(other.Pixels, source.Pixels) + 8).IsTrue();
+        }
+    }
+
+    // The efforts the encoders of AVIF and HEIC take when the caller sets none, which are not those of the library
+    public static IEnumerable<(string Key, bool Lossless, int Effort)> DefaultEfforts()
+    {
+        yield return ("Avif", true, 5);
+        yield return ("Avif", false, 4);
+        if (FormatRegistry.Find("Heic") is not null)
+        {
+            yield return ("Heic", true, 3);
+            yield return ("Heic", false, 3);
+        }
+    }
+
+    [Test]
+    [MethodDataSource(nameof(DefaultEfforts))]
+    public async Task Encoder_takes_the_effort_of_the_codec_pack_when_none_is_set(string key, bool lossless, int effort)
+    {
+        var format = Samples.Format(key);
+        using var gradient = Samples.Gradient(96, 80, alpha: false);
+        var source = Samples.ToBuffer(gradient, PixelFormat.Bgra32);
+
+        var data = TestEncoder.Encode(format, new SourceFrame(source, new() { ["Lossless"] = lossless }));
+        var expected = TestEncoder.Encode(format, new SourceFrame(source, new() { ["Lossless"] = lossless, ["Effort"] = effort }));
+        var other = TestEncoder.Encode(format, new SourceFrame(source, new() { ["Lossless"] = lossless, ["Effort"] = 0 }));
+
+        await Assert.That(data.AsSpan().SequenceEqual(expected)).IsTrue();
+        await Assert.That(data.AsSpan().SequenceEqual(other)).IsFalse();
     }
 
     private static bool HasAlpha(FormatDescriptor format, PixelFormat pixelFormat) =>
