@@ -819,10 +819,10 @@ on several whatever the machine.
 
 The benchmarks measure decoding and encoding of every format at 256², 1024² and 4096² pixels, with allocations:
 the codec through COM against the imaging library called directly, and against the codec of Windows for the formats
-Windows has one for. One more writes a BMP to the streams applications use: memory, global memory and a file. Two
-more ask for the thumbnail of a frame, of every format and against the decoders of Windows. The encode benchmarks
-show the size of the file they wrote in the column `File`. Two more (`*Compression*`) encode and decode the formats
-that can be written lossy and lossless, each in both ways.
+Windows has one for. Against the library, a format that can be written lossy and lossless is measured both ways. One
+more writes a BMP to the streams applications use: memory, global memory and a file. Two more ask for the thumbnail
+of a frame, of every format and against the decoders of Windows. The column `File` shows the size of the file an
+encode benchmark wrote, or a decode benchmark of every format read.
 
 ```powershell
 dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *
@@ -836,6 +836,8 @@ dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter *Inbox
 |---|---|
 | `WICCODECSSHARP_BENCH_FORMATS` | Formats to measure, by key: `Png;Jpeg;Qoi`. Default: all. |
 | `WICCODECSSHARP_BENCH_SIZES` | Sizes to measure: `256;1024`. Default: 256, 1024, 4096. |
+| `WICCODECSSHARP_BENCH_WAYS` | The ways to write the formats that have a lossy and a lossless one: `Lossless`, `Lossy`, or `Default` for one case per format that sets no option. Default: both ways. |
+| `WICCODECSSHARP_BENCH_AFFINITY` | The logical processors to run on, as a hexadecimal mask: `5555` is the first of each core of eight cores with two threads each. Default: all. See [Benchmark results](#benchmark-results) for why. |
 | `WICCODECSSHARP_NATIVE_DLL` | Measures a published native AOT DLL instead of the JIT-compiled codec. |
 | `WICCODECSSHARP_THREADS` | The [threads](#threads) of the codec, and of the imaging library where the benchmark calls it. Default: one per core, at most 8. |
 
@@ -849,13 +851,22 @@ dotnet run -c Release --project src/WicCodecsSharp.Benchmarks -- --filter * --jo
 
 Measured on 2026-12-31 with `--job short`, on an AMD Ryzen 7 3700X (8 cores, 16 threads) with Windows 11
 (10.0.26300), .NET 11.0.1, x64 and BenchmarkDotNet 0.15.8. The image is a synthetic, photo-like square: gradients,
-edges and a little noise, fully opaque. Every encoder runs with its default options, and the codecs with the eight
-[threads](#threads) they take on this machine by default.
+edges and a little noise, fully opaque. Every encoder runs with its default options unless a table names the way of
+writing, and the codecs with the eight [threads](#threads) they take on this machine by default.
 
 Three iterations make these numbers approximate: read a difference of a few percent as no difference. A time is the
 mean of one whole operation: for decoding, create the decoder, open the file and copy the pixels of the frame; for
 encoding, create the encoder, write the pixels and commit. The number in parentheses is the time of the codec divided
 by the time left of it: below 1 the codec is faster.
+
+Where Windows runs the threads of a codec matters too. In some runs on this machine it moved the worker threads, a
+few seconds into the run, to the second logical processor of the core that ran the calling thread, and a codec that
+works on several threads then took up to 40 percent longer: the JPEG XL encoder 187 ms for 1024² instead of 133 ms.
+Kept to one logical processor per core (`WICCODECSSHARP_BENCH_AFFINITY=5555`) the times are steady. The formats with
+a lossy and a lossless way in the tables [against the library](#against-the-imaging-library-called-directly), among
+them every format that works on several threads, were measured that way. The other tables were not; measured that way
+again, the codecs of JPEG and TIFF came within 9 percent of their times [against Windows](#against-the-codecs-of-windows),
+and mostly within 3.
 
 #### Against the codecs of Windows
 
@@ -881,19 +892,10 @@ Encoding:
 | Png | 4.21 ms | 4.70 ms (1.12×) | 55.7 ms | 107 ms (1.92×) | 684 ms | 1.80 s (2.64×) |
 | Tiff | 1.87 ms | 1.76 ms (0.94×) | 28.6 ms | 12.0 ms (0.42×) | 421 ms | 153 ms (0.36×) |
 
-The files they write:
-
-| Format | 256² Windows | 256² codec | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
-|---|---:|---:|---:|---:|---:|---:|
-| Bmp | 192 KB | 192 KB (1.00×) | 3.00 MB | 3.00 MB (1.00×) | 48.0 MB | 48.0 MB (1.00×) |
-| Jpeg | 9.66 KB | 6.95 KB (0.72×) | 128 KB | 88.0 KB (0.69×) | 1.91 MB | 1.27 MB (0.66×) |
-| Png | 68.9 KB | 70.0 KB (1.02×) | 972 KB | 925 KB (0.95×) | 12.5 MB | 11.7 MB (0.94×) |
-| Tiff | 79.3 KB | 160 KB (2.02×) | 1.12 MB | 2.08 MB (1.86×) | 15.9 MB | 30.3 MB (1.91×) |
-
 Each encoder writes with its own defaults, so the times do not compare like for like: the JPEG of the codec is about
-0.7 times the size of the one of Windows, and its TIFF about twice. In parentheses: the size of the file of the codec
-divided by the size of the file of Windows. GIF is not in the encoding table: the GIF encoder of Windows only takes indexed pixels with a palette the application
-builds, so it does not do the color reduction that is most of the work of the encoder of this project.
+0.7 times the size of the one of Windows, and its TIFF about twice (see [File sizes](#file-sizes)). GIF is not in the
+encoding table: the GIF encoder of Windows only takes indexed pixels with a palette the application builds, so it
+does not do the color reduction that is most of the work of the encoder of this project.
 
 JPEG, from about a megapixel, and TIFF are ahead of Windows because they work on
 [several threads](#what-the-threads-gain). On one thread JPEG takes 1.3 times the time of Windows to decode and 2.3
@@ -963,80 +965,6 @@ machine by default. In parentheses: the time with eight threads divided by the t
   megapixels. The previews and thumbnails stored in such files are not read (see [Limitations](#limitations)).
 - A BMP takes two to three times as long as with the decoder of Windows, and the other formats that store pixels as
   they are take as long as a BMP: the frame is decoded whole into memory of its own before WIC reduces it.
-
-#### Lossy and lossless
-
-Eight formats can be written both ways. The codec, native AOT as the x64 installer installs it, writes each of them
-once lossless and once lossy, every other option at its default, and decodes the two files. An application chooses
-the way with an [encoder option](#encoder-options):
-
-| Format | Lossless | Lossy |
-|---|---|---|
-| AVIF, HEIC, JPEG XL, WebP | `Lossless` = true, the default | `Lossless` = false, with `ImageQuality` 0.75 |
-| JPEG 2000 | `Lossless` = true, the default | `Lossless` = false, with `ImageQuality` 0.9 |
-| JPEG | `Process` = 2, the lossless process | `Process` = 0, baseline, the default, with `ImageQuality` 0.9 |
-| TIFF | `TiffCompressionMethod` = 0, chosen by the encoder, the default | `TiffCompressionMethod` = 9, JPEG, with `ImageQuality` 0.9 |
-| OpenEXR | `Compression` = 3, Zip, the default | `Compression` = 8, DWAA, with `DwaCompressionLevel` 45 |
-
-In parentheses: the lossy time or size divided by the lossless one.
-
-Encoding:
-
-| Format | Way | 256² | 256² file | 1024² | 1024² file | 4096² | 4096² file |
-|---|---|---:|---:|---:|---:|---:|---:|
-| Avif | lossless | 251 ms | 68.2 KB | 3.50 s | 933 KB | 28.2 s | 13.4 MB |
-| Avif | lossy | 230 ms (0.92×) | 992 B (0.014×) | 3.22 s (0.92×) | 14.2 KB (0.015×) | 24.7 s (0.88×) | 210 KB (0.015×) |
-| Heic | lossless | 145 ms | 89.4 KB | 2.26 s | 1.36 MB | 34.8 s | 21.6 MB |
-| Heic | lossy | 114 ms (0.79×) | 15.6 KB (0.17×) | 1.78 s (0.79×) | 246 KB (0.18×) | 28.7 s (0.82×) | 3.79 MB (0.18×) |
-| Jpeg | lossless | 2.47 ms | 97.3 KB | 38.6 ms | 1.51 MB | 568 ms | 24.2 MB |
-| Jpeg | lossy | 401 µs (0.16×) | 6.95 KB (0.071×) | 2.41 ms (0.062×) | 88.0 KB (0.057×) | 40.2 ms (0.071×) | 1.27 MB (0.052×) |
-| Jpeg2000 | lossless | 2.63 ms | 41.5 KB | 22.3 ms | 598 KB | 384 ms | 8.37 MB |
-| Jpeg2000 | lossy | 1.17 ms (0.44×) | 5.65 KB (0.14×) | 8.33 ms (0.37×) | 84.6 KB (0.14×) | 165 ms (0.43×) | 1.32 MB (0.16×) |
-| JpegXl | lossless | 119 ms | 27.6 KB | 143 ms | 428 KB | 1.33 s | 6.57 MB |
-| JpegXl | lossy | 5.97 ms (0.050×) | 1.34 KB (0.049×) | 28.8 ms (0.20×) | 10.6 KB (0.025×) | 383 ms (0.29×) | 194 KB (0.029×) |
-| OpenExr | lossless | 2.66 ms | 339 KB | 49.9 ms | 4.53 MB | 637 ms | 66.4 MB |
-| OpenExr | lossy | 3.53 ms (1.32×) | 69.5 KB (0.21×) | 38.2 ms (0.77×) | 983 KB (0.21×) | 566 ms (0.89×) | 14.1 MB (0.21×) |
-| Tiff | lossless | 1.50 ms | 166 KB | 10.2 ms | 1.95 MB | 157 ms | 25.6 MB |
-| Tiff | lossy | 363 µs (0.24×) | 7.18 KB (0.043×) | 3.41 ms (0.33×) | 88.3 KB (0.044×) | 53.3 ms (0.34×) | 1.27 MB (0.050×) |
-| WebP | lossless | 58.4 ms | 43.5 KB | 428 ms | 604 KB | 5.51 s | 7.71 MB |
-| WebP | lossy | 3.61 ms (0.062×) | 868 B (0.019×) | 55.2 ms (0.13×) | 7.54 KB (0.012×) | 845 ms (0.15×) | 87.1 KB (0.011×) |
-
-Decoding:
-
-| Format | Way | 256² | 1024² | 4096² |
-|---|---|---:|---:|---:|
-| Avif | lossless | 10.0 ms | 150 ms | 1.12 s |
-| Avif | lossy | 744 µs (0.074×) | 12.3 ms (0.082×) | 117 ms (0.10×) |
-| Heic | lossless | 2.36 ms | 18.0 ms | 238 ms |
-| Heic | lossy | 770 µs (0.33×) | 6.97 ms (0.39×) | 102 ms (0.43×) |
-| Jpeg | lossless | 1.39 ms | 21.7 ms | 344 ms |
-| Jpeg | lossy | 215 µs (0.15×) | 2.24 ms (0.10×) | 33.1 ms (0.096×) |
-| Jpeg2000 | lossless | 1.30 ms | 18.3 ms | 371 ms |
-| Jpeg2000 | lossy | 1.04 ms (0.80×) | 8.25 ms (0.45×) | 210 ms (0.57×) |
-| JpegXl | lossless | 8.91 ms | 37.4 ms | 494 ms |
-| JpegXl | lossy | 1.74 ms (0.19×) | 11.7 ms (0.31×) | 124 ms (0.25×) |
-| OpenExr | lossless | 382 µs | 4.26 ms | 74.6 ms |
-| OpenExr | lossy | 846 µs (2.22×) | 7.18 ms (1.69×) | 113 ms (1.52×) |
-| Tiff | lossless | 294 µs | 3.04 ms | 52.3 ms |
-| Tiff | lossy | 317 µs (1.08×) | 3.78 ms (1.24×) | 60.4 ms (1.15×) |
-| WebP | lossless | 704 µs | 9.04 ms | 145 ms |
-| WebP | lossy | 247 µs (0.35×) | 2.32 ms (0.26×) | 31.9 ms (0.22×) |
-
-The decoding table decodes the files of the encoding table.
-
-- **Size.** The lossy file is between a hundredth and a fifth of the lossless one: 1 to 2 percent for AVIF and WebP,
-  3 to 5 for JPEG XL, 4 to 7 for JPEG and TIFF, 14 to 18 for JPEG 2000 and HEIC, 21 for OpenEXR. The image of the
-  benchmarks is synthetic, with smooth gradients and little noise, which a lossy encoder stores in far fewer bytes
-  than a photo: read the ratios as those of this image.
-- **Encoding.** Lossy is faster everywhere but in OpenEXR at 256²: 2 to 20 times for WebP, JPEG XL, JPEG, TIFF and
-  JPEG 2000, and 10 to 20 percent for AVIF and HEIC.
-- **Decoding.** A lossy file decodes faster, about ten times for AVIF and JPEG, except in OpenEXR, where DWAA takes
-  1.5 to 2.2 times as long as Zip, and in TIFF, where JPEG strips take 10 to 25 percent longer than the lossless ones.
-
-The tables of the other sections use the defaults, which are the lossless way for all of these formats but JPEG.
-The texture formats DDS and KTX 2.0 are not here: their lossy way is a block compression for graphics hardware,
-chosen with the texture format. Two of the 96 measurements have a standard deviation above 10 percent of their mean
-(JPEG lossy at 256² and OpenEXR lossless at 1024², both encoding).
 
 #### What the threads gain
 
@@ -1118,7 +1046,8 @@ color reduction, JPEG 2000, AVIF, HEIC and WebP. Two runs of the same build diff
 JPEG and TIFF encoding at 4096²; BMP at 1024² takes half a millisecond, where 4 percent are 23 µs.
 
 The profile was recorded on these benchmarks, so the formats, sizes and options measured here are the ones it knows
-best; other images may gain less. The tables of the other sections were measured before the profile.
+best; other images may gain less. The other tables of the native build were measured before the profile, and the
+codec the JIT compiles, in the tables against the library, does not use it.
 
 #### Against the imaging library called directly
 
@@ -1126,7 +1055,9 @@ Here the codec is compiled by the JIT, like the library next to it, and the libr
 codec, so the difference is what the COM layer costs.
 For the compressed formats that is a few percent at most. A frame asked for in one piece is decoded into the buffer
 of the caller, and a frame handed over in one piece is encoded from it, so at 4096² the codec is often ahead of the
-library, which decodes into a managed image it allocates and encodes into a `MemoryStream` that grows.
+library, which decodes into a managed image it allocates and encodes into a `MemoryStream` that grows. A format that
+can be written [lossy and lossless](#lossy-and-lossless) has a row for each way; the column *Way* is empty for a
+format with one.
 
 What remains:
 
@@ -1137,69 +1068,170 @@ What remains:
   some 7 ms at 4096², which is 15 percent now that the strips are decoded on several threads.
 - Radiance HDR takes float pixels with an alpha channel it does not store. They are made opaque in a copy before
   they are encoded: about 15 percent.
+- A TIFF can get more pages, so its encoder keeps a frame in native memory until the file is written (see
+  [Memory and limits](#memory-and-limits)): 10 to 20 ms at 4096², which is 16 percent of a lossless encode and 28
+  to 45 percent of the much shorter one with JPEG strips.
 
 Decoding:
 
-| Format | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
-|---|---:|---:|---:|---:|---:|---:|
-| Ani | 312 µs | 336 µs (1.08×) | | | | |
-| Avif | 9.68 ms | 9.81 ms (1.01×) | 143 ms | 143 ms (1.00×) | 1.10 s | 1.08 s (0.98×) |
-| Bmp | 41.2 µs | 67.1 µs (1.63×) | 418 µs | 503 µs (1.20×) | 13.5 ms | 12.1 ms (0.90×) |
-| Cineon | 529 µs | 550 µs (1.04×) | 8.20 ms | 8.35 ms (1.02×) | 136 ms | 133 ms (0.98×) |
-| Cur | 293 µs | 323 µs (1.10×) | | | | |
-| Dds | 40.5 µs | 68.4 µs (1.69×) | 364 µs | 878 µs (2.41×) | 12.3 ms | 23.9 ms (1.94×) |
-| Dng | 5.36 ms | 5.45 ms (1.02×) | 86.4 ms | 87.7 ms (1.01×) | 1.38 s | 1.40 s (1.02×) |
-| Dpx | 189 µs | 209 µs (1.11×) | 3.05 ms | 3.07 ms (1.01×) | 50.9 ms | 50.5 ms (0.99×) |
-| Gif | 310 µs | 326 µs (1.05×) | 3.32 ms | 3.38 ms (1.02×) | 68.5 ms | 66.6 ms (0.97×) |
-| Heic | 2.34 ms | 2.36 ms (1.01×) | 17.7 ms | 17.5 ms (0.99×) | 236 ms | 237 ms (1.00×) |
-| Ico | 293 µs | 320 µs (1.09×) | | | | |
-| Jpeg | 181 µs | 202 µs (1.11×) | 2.27 ms | 2.20 ms (0.97×) | 34.1 ms | 31.7 ms (0.93×) |
-| Jpeg2000 | 1.17 ms | 1.25 ms (1.07×) | 16.5 ms | 17.2 ms (1.04×) | 283 ms | 274 ms (0.97×) |
-| JpegXl | 9.00 ms | 9.14 ms (1.01×) | 27.2 ms | 26.4 ms (0.97×) | 363 ms | 362 ms (1.00×) |
-| Ktx2 | 41.5 µs | 75.4 µs (1.81×) | 336 µs | 697 µs (2.07×) | 12.2 ms | 19.7 ms (1.62×) |
-| OpenExr | 248 µs | 257 µs (1.04×) | 3.19 ms | 2.18 ms (0.68×) | 55.6 ms | 39.5 ms (0.71×) |
-| Png | 293 µs | 314 µs (1.07×) | 4.59 ms | 4.71 ms (1.03×) | 71.1 ms | 68.3 ms (0.96×) |
-| Pnm | 30.6 µs | 59.0 µs (1.93×) | 309 µs | 782 µs (2.53×) | 12.1 ms | 20.8 ms (1.72×) |
-| Psd | 197 µs | 228 µs (1.16×) | 2.78 ms | 2.89 ms (1.04×) | 53.5 ms | 52.2 ms (0.98×) |
-| Qoi | 353 µs | 372 µs (1.06×) | 6.50 ms | 6.66 ms (1.02×) | 115 ms | 112 ms (0.98×) |
-| Radiance | 355 µs | 367 µs (1.03×) | 6.04 ms | 5.55 ms (0.92×) | 99.4 ms | 86.5 ms (0.87×) |
-| Tga | 34.8 µs | 55.4 µs (1.59×) | 394 µs | 487 µs (1.23×) | 13.5 ms | 11.6 ms (0.86×) |
-| Tiff | 214 µs | 262 µs (1.22×) | 2.24 ms | 2.54 ms (1.14×) | 41.4 ms | 48.3 ms (1.17×) |
-| WebP | 687 µs | 706 µs (1.03×) | 9.30 ms | 9.37 ms (1.01×) | 146 ms | 144 ms (0.99×) |
+| Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Ani | | 312 µs | 336 µs (1.08×) | | | | |
+| Avif | lossless | 9.91 ms | 10.1 ms (1.02×) | 151 ms | 146 ms (0.97×) | 1.11 s | 1.10 s (1.00×) |
+| Avif | lossy | 700 µs | 732 µs (1.05×) | 12.4 ms | 12.1 ms (0.98×) | 119 ms | 118 ms (0.99×) |
+| Bmp | | 41.2 µs | 67.1 µs (1.63×) | 418 µs | 503 µs (1.20×) | 13.5 ms | 12.1 ms (0.90×) |
+| Cineon | | 529 µs | 550 µs (1.04×) | 8.20 ms | 8.35 ms (1.02×) | 136 ms | 133 ms (0.98×) |
+| Cur | | 293 µs | 323 µs (1.10×) | | | | |
+| Dds | | 40.5 µs | 68.4 µs (1.69×) | 364 µs | 878 µs (2.41×) | 12.3 ms | 23.9 ms (1.94×) |
+| Dng | | 5.36 ms | 5.45 ms (1.02×) | 86.4 ms | 87.7 ms (1.01×) | 1.38 s | 1.40 s (1.02×) |
+| Dpx | | 189 µs | 209 µs (1.11×) | 3.05 ms | 3.07 ms (1.01×) | 50.9 ms | 50.5 ms (0.99×) |
+| Gif | | 310 µs | 326 µs (1.05×) | 3.32 ms | 3.38 ms (1.02×) | 68.5 ms | 66.6 ms (0.97×) |
+| Heic | lossless | 2.34 ms | 2.39 ms (1.02×) | 16.2 ms | 15.9 ms (0.98×) | 218 ms | 203 ms (0.93×) |
+| Heic | lossy | 741 µs | 772 µs (1.04×) | 6.44 ms | 6.77 ms (1.05×) | 95.3 ms | 88.7 ms (0.93×) |
+| Ico | | 293 µs | 320 µs (1.09×) | | | | |
+| Jpeg | lossless | 1.48 ms | 1.50 ms (1.02×) | 23.3 ms | 23.4 ms (1.00×) | 375 ms | 373 ms (1.00×) |
+| Jpeg | lossy | 188 µs | 208 µs (1.11×) | 2.56 ms | 2.25 ms (0.88×) | 33.9 ms | 31.4 ms (0.93×) |
+| Jpeg2000 | lossless | 1.18 ms | 1.23 ms (1.04×) | 16.1 ms | 16.6 ms (1.03×) | 277 ms | 262 ms (0.95×) |
+| Jpeg2000 | lossy | 660 µs | 692 µs (1.05×) | 8.28 ms | 8.00 ms (0.97×) | 156 ms | 155 ms (0.99×) |
+| JpegXl | lossless | 8.99 ms | 9.04 ms (1.01×) | 24.8 ms | 24.8 ms (1.00×) | 350 ms | 342 ms (0.98×) |
+| JpegXl | lossy | 1.23 ms | 1.28 ms (1.04×) | 12.4 ms | 10.0 ms (0.80×) | 99.9 ms | 94.3 ms (0.94×) |
+| Ktx2 | | 41.5 µs | 75.4 µs (1.81×) | 336 µs | 697 µs (2.07×) | 12.2 ms | 19.7 ms (1.62×) |
+| OpenExr | lossless | 250 µs | 261 µs (1.05×) | 3.30 ms | 2.21 ms (0.67×) | 54.8 ms | 39.2 ms (0.72×) |
+| OpenExr | lossy | 596 µs | 606 µs (1.02×) | 5.62 ms | 4.04 ms (0.72×) | 86.7 ms | 72.1 ms (0.83×) |
+| Png | | 293 µs | 314 µs (1.07×) | 4.59 ms | 4.71 ms (1.03×) | 71.1 ms | 68.3 ms (0.96×) |
+| Pnm | | 30.6 µs | 59.0 µs (1.93×) | 309 µs | 782 µs (2.53×) | 12.1 ms | 20.8 ms (1.72×) |
+| Psd | | 197 µs | 228 µs (1.16×) | 2.78 ms | 2.89 ms (1.04×) | 53.5 ms | 52.2 ms (0.98×) |
+| Qoi | | 353 µs | 372 µs (1.06×) | 6.50 ms | 6.66 ms (1.02×) | 115 ms | 112 ms (0.98×) |
+| Radiance | | 355 µs | 367 µs (1.03×) | 6.04 ms | 5.55 ms (0.92×) | 99.4 ms | 86.5 ms (0.87×) |
+| Tga | | 34.8 µs | 55.4 µs (1.59×) | 394 µs | 487 µs (1.23×) | 13.5 ms | 11.6 ms (0.86×) |
+| Tiff | lossless | 219 µs | 266 µs (1.21×) | 2.30 ms | 2.55 ms (1.11×) | 43.0 ms | 49.0 ms (1.14×) |
+| Tiff | lossy | 262 µs | 293 µs (1.12×) | 3.38 ms | 3.70 ms (1.10×) | 52.4 ms | 60.1 ms (1.15×) |
+| WebP | lossless | 673 µs | 689 µs (1.02×) | 9.02 ms | 9.05 ms (1.00×) | 144 ms | 140 ms (0.97×) |
+| WebP | lossy | 200 µs | 214 µs (1.07×) | 2.06 ms | 2.06 ms (1.00×) | 28.8 ms | 28.9 ms (1.00×) |
 
 Encoding:
 
-| Format | 256² library | 256² codec | 256² file | 1024² library | 1024² codec | 1024² file | 4096² library | 4096² codec | 4096² file |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Ani | 9.45 ms | 9.62 ms (1.02×) | 72.5 KB | | | | | | |
-| Avif | 267 ms | 268 ms (1.00×) | 68.2 KB | 3.71 s | 3.71 s (1.00×) | 933 KB | 30.1 s | 29.9 s (0.99×) | 13.4 MB |
-| Bmp | 66.0 µs | 97.1 µs (1.47×) | 256 KB | 1.17 ms | 1.31 ms (1.12×) | 4.00 MB | 20.6 ms | 17.6 ms (0.85×) | 64.0 MB |
-| Cineon | 1.12 ms | 1.07 ms (0.95×) | 258 KB | 16.9 ms | 17.6 ms (1.04×) | 4.00 MB | 272 ms | 280 ms (1.03×) | 64.0 MB |
-| Cur | 9.38 ms | 9.41 ms (1.00×) | 72.4 KB | | | | | | |
-| Dds | 125 µs | 114 µs (0.91×) | 256 KB | 2.29 ms | 2.40 ms (1.05×) | 4.00 MB | 44.0 ms | 39.9 ms (0.91×) | 64.0 MB |
-| Dng | 2.71 ms | 2.75 ms (1.02×) | 98.5 KB | 42.5 ms | 43.1 ms (1.01×) | 1.51 MB | 669 ms | 675 ms (1.01×) | 24.1 MB |
-| Dpx | 414 µs | 392 µs (0.95×) | 200 KB | 5.99 ms | 6.53 ms (1.09×) | 3.01 MB | 101 ms | 105 ms (1.05×) | 48.0 MB |
-| Gif | 3.21 ms | 3.29 ms (1.02×) | 27.5 KB | 19.8 ms | 20.8 ms (1.05×) | 232 KB | 254 ms | 267 ms (1.05×) | 4.37 MB |
-| Heic | 131 ms | 131 ms (1.00×) | 89.4 KB | 2.09 s | 2.08 s (1.00×) | 1.36 MB | 32.3 s | 32.4 s (1.00×) | 21.6 MB |
-| Ico | 9.35 ms | 9.41 ms (1.01×) | 72.4 KB | | | | | | |
-| Jpeg | 201 µs | 267 µs (1.33×) | 6.95 KB | 2.05 ms | 2.12 ms (1.03×) | 88.0 KB | 36.0 ms | 33.8 ms (0.94×) | 1.27 MB |
-| Jpeg2000 | 1.96 ms | 2.11 ms (1.08×) | 41.5 KB | 23.8 ms | 23.4 ms (0.98×) | 598 KB | 366 ms | 355 ms (0.97×) | 8.37 MB |
-| JpegXl | 111 ms | 111 ms (1.00×) | 27.6 KB | 134 ms | 135 ms (1.01×) | 428 KB | 988 ms | 943 ms (0.95×) | 6.57 MB |
-| Ktx2 | 135 µs | 116 µs (0.86×) | 256 KB | 2.31 ms | 2.54 ms (1.10×) | 4.00 MB | 40.7 ms | 39.7 ms (0.98×) | 64.0 MB |
-| OpenExr | 2.48 ms | 2.46 ms (0.99×) | 339 KB | 48.8 ms | 46.3 ms (0.95×) | 4.53 MB | 632 ms | 642 ms (1.02×) | 66.4 MB |
-| Png | 9.38 ms | 9.47 ms (1.01×) | 72.4 KB | 145 ms | 146 ms (1.01×) | 0.98 MB | 2.06 s | 2.07 s (1.00×) | 12.9 MB |
-| Pnm | 64.6 µs | 83.5 µs (1.29×) | 256 KB | 1.55 ms | 1.33 ms (0.86×) | 4.00 MB | 24.0 ms | 17.0 ms (0.71×) | 64.0 MB |
-| Psd | 1.21 ms | 1.23 ms (1.02×) | 194 KB | 17.7 ms | 18.6 ms (1.05×) | 3.01 MB | 281 ms | 292 ms (1.04×) | 48.1 MB |
-| Qoi | 427 µs | 451 µs (1.06×) | 108 KB | 7.43 ms | 7.78 ms (1.05×) | 1.56 MB | 126 ms | 134 ms (1.06×) | 21.3 MB |
-| Radiance | 1.53 ms | 1.74 ms (1.14×) | 199 KB | 24.5 ms | 28.4 ms (1.16×) | 3.08 MB | 387 ms | 449 ms (1.16×) | 49.3 MB |
-| Tga | 59.7 µs | 73.1 µs (1.22×) | 256 KB | 1.17 ms | 1.31 ms (1.13×) | 4.00 MB | 22.1 ms | 18.2 ms (0.83×) | 64.0 MB |
-| Tiff | 1.45 ms | 1.51 ms (1.04×) | 166 KB | 10.9 ms | 10.5 ms (0.96×) | 1.95 MB | 138 ms | 152 ms (1.10×) | 25.6 MB |
-| WebP | 55.7 ms | 56.1 ms (1.01×) | 43.5 KB | 393 ms | 391 ms (0.99×) | 604 KB | 5.05 s | 5.06 s (1.00×) | 7.71 MB |
+| Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Ani | | 9.45 ms | 9.62 ms (1.02×) | | | | |
+| Avif | lossless | 257 ms | 257 ms (1.00×) | 3.58 s | 3.57 s (1.00×) | 28.5 s | 29.2 s (1.03×) |
+| Avif | lossy | 229 ms | 230 ms (1.00×) | 3.16 s | 3.16 s (1.00×) | 24.1 s | 24.1 s (1.00×) |
+| Bmp | | 66.0 µs | 97.1 µs (1.47×) | 1.17 ms | 1.31 ms (1.12×) | 20.6 ms | 17.6 ms (0.85×) |
+| Cineon | | 1.12 ms | 1.07 ms (0.95×) | 16.9 ms | 17.6 ms (1.04×) | 272 ms | 280 ms (1.03×) |
+| Cur | | 9.38 ms | 9.41 ms (1.00×) | | | | |
+| Dds | | 125 µs | 114 µs (0.91×) | 2.29 ms | 2.40 ms (1.05×) | 44.0 ms | 39.9 ms (0.91×) |
+| Dng | | 2.71 ms | 2.75 ms (1.02×) | 42.5 ms | 43.1 ms (1.01×) | 669 ms | 675 ms (1.01×) |
+| Dpx | | 414 µs | 392 µs (0.95×) | 5.99 ms | 6.53 ms (1.09×) | 101 ms | 105 ms (1.05×) |
+| Gif | | 3.21 ms | 3.29 ms (1.02×) | 19.8 ms | 20.8 ms (1.05×) | 254 ms | 267 ms (1.05×) |
+| Heic | lossless | 133 ms | 135 ms (1.02×) | 2.12 s | 2.13 s (1.00×) | 32.6 s | 32.7 s (1.00×) |
+| Heic | lossy | 114 ms | 111 ms (0.98×) | 1.74 s | 1.75 s (1.01×) | 27.3 s | 27.2 s (1.00×) |
+| Ico | | 9.35 ms | 9.41 ms (1.01×) | | | | |
+| Jpeg | lossless | 2.35 ms | 2.40 ms (1.02×) | 35.4 ms | 35.9 ms (1.02×) | 555 ms | 561 ms (1.01×) |
+| Jpeg | lossy | 197 µs | 275 µs (1.40×) | 2.10 ms | 2.16 ms (1.03×) | 32.2 ms | 33.2 ms (1.03×) |
+| Jpeg2000 | lossless | 1.89 ms | 2.08 ms (1.10×) | 21.5 ms | 21.8 ms (1.01×) | 340 ms | 335 ms (0.98×) |
+| Jpeg2000 | lossy | 919 µs | 1.02 ms (1.11×) | 8.18 ms | 8.50 ms (1.04×) | 157 ms | 147 ms (0.94×) |
+| JpegXl | lossless | 114 ms | 114 ms (0.99×) | 135 ms | 132 ms (0.98×) | 891 ms | 903 ms (1.01×) |
+| JpegXl | lossy | 5.24 ms | 5.34 ms (1.02×) | 22.9 ms | 23.6 ms (1.03×) | 275 ms | 284 ms (1.03×) |
+| Ktx2 | | 135 µs | 116 µs (0.86×) | 2.31 ms | 2.54 ms (1.10×) | 40.7 ms | 39.7 ms (0.98×) |
+| OpenExr | lossless | 2.42 ms | 2.68 ms (1.11×) | 41.3 ms | 46.0 ms (1.12×) | 598 ms | 611 ms (1.02×) |
+| OpenExr | lossy | 3.14 ms | 3.31 ms (1.06×) | 28.4 ms | 28.6 ms (1.00×) | 405 ms | 424 ms (1.05×) |
+| Png | | 9.38 ms | 9.47 ms (1.01×) | 145 ms | 146 ms (1.01×) | 2.06 s | 2.07 s (1.00×) |
+| Pnm | | 64.6 µs | 83.5 µs (1.29×) | 1.55 ms | 1.33 ms (0.86×) | 24.0 ms | 17.0 ms (0.71×) |
+| Psd | | 1.21 ms | 1.23 ms (1.02×) | 17.7 ms | 18.6 ms (1.05×) | 281 ms | 292 ms (1.04×) |
+| Qoi | | 427 µs | 451 µs (1.06×) | 7.43 ms | 7.78 ms (1.05×) | 126 ms | 134 ms (1.06×) |
+| Radiance | | 1.53 ms | 1.74 ms (1.14×) | 24.5 ms | 28.4 ms (1.16×) | 387 ms | 449 ms (1.16×) |
+| Tga | | 59.7 µs | 73.1 µs (1.22×) | 1.17 ms | 1.31 ms (1.13×) | 22.1 ms | 18.2 ms (0.83×) |
+| Tiff | lossless | 1.43 ms | 1.50 ms (1.05×) | 9.53 ms | 9.97 ms (1.05×) | 136 ms | 158 ms (1.16×) |
+| Tiff | lossy | 217 µs | 313 µs (1.45×) | 2.19 ms | 3.18 ms (1.45×) | 38.1 ms | 48.6 ms (1.28×) |
+| WebP | lossless | 52.5 ms | 52.6 ms (1.00×) | 406 ms | 392 ms (0.97×) | 5.06 s | 5.05 s (1.00×) |
+| WebP | lossy | 3.21 ms | 3.32 ms (1.03×) | 49.0 ms | 49.9 ms (1.02×) | 749 ms | 759 ms (1.01×) |
 
-The column *file* is the size of the encoded file. The library and the codec write files of the same size, in all
-78 cases. The encoders take the first pixel format of their list here, which for BMP has an alpha channel: its files
-are a third larger than the 24-bit ones of the table [against Windows](#against-the-codecs-of-windows). The sizes
-were measured in a run of their own, 1 KB being 1024 bytes.
+#### Lossy and lossless
+
+Eight formats can be written both ways, and have two rows in the tables above and in those of
+[File sizes](#file-sizes) and [Managed memory](#managed-memory). An application chooses the way with an
+[encoder option](#encoder-options); every other option is at its default:
+
+| Format | Lossless | Lossy |
+|---|---|---|
+| AVIF, HEIC, JPEG XL, WebP | `Lossless` = true, the default | `Lossless` = false, with `ImageQuality` 0.75 |
+| JPEG 2000 | `Lossless` = true, the default | `Lossless` = false, with `ImageQuality` 0.9 |
+| JPEG | `Process` = 2, the lossless process | `Process` = 0, baseline, the default, with `ImageQuality` 0.9 |
+| TIFF | `TiffCompressionMethod` = 0, chosen by the encoder, the default | `TiffCompressionMethod` = 9, JPEG, with `ImageQuality` 0.9 |
+| OpenEXR | `Compression` = 3, Zip, the default | `Compression` = 8, DWAA, with `DwaCompressionLevel` 45 |
+
+What the lossy way changes for the codec:
+
+- **Size.** The lossy file is between a hundredth and a fifth of the lossless one: 1 to 2 percent for AVIF and WebP,
+  3 to 5 for JPEG XL, 4 to 7 for JPEG and TIFF, 14 to 18 for JPEG 2000 and HEIC, 21 for OpenEXR. The image of the
+  benchmarks is synthetic, with smooth gradients and little noise, which a lossy encoder stores in far fewer bytes
+  than a photo: read the ratios as those of this image.
+- **Encoding.** Lossy is faster everywhere but in OpenEXR at 256²: 2 to 21 times for WebP, JPEG XL, JPEG, TIFF and
+  JPEG 2000, 1.4 to 1.6 times for OpenEXR from 1024², and 11 to 18 percent for AVIF and HEIC.
+- **Decoding.** A lossy file decodes faster: 7 to 14 times for AVIF and JPEG, 1.7 to 7 times for HEIC, JPEG 2000,
+  JPEG XL and WebP. Not in OpenEXR, where DWAA takes about twice as long as Zip, and not in TIFF, where JPEG strips
+  take 10 to 45 percent longer than the lossless ones.
+
+The tables of the other sections use the defaults, which are the lossless way for all of these formats but JPEG.
+The texture formats DDS and KTX 2.0 have one row: their lossy way is a block compression for graphics hardware,
+chosen with the texture format.
+
+#### File sizes
+
+The files the encoders write from the image of the benchmarks, 1 KB being 1024 bytes. In parentheses: the size of
+the file of the codec divided by the size of the file of Windows.
+
+| Format | Way | Pixels | 256² Windows | 256² codec | 1024² Windows | 1024² codec | 4096² Windows | 4096² codec |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| Ani | | 32-bit | | 72.5 KB | | | | |
+| Avif | lossless | 32-bit | | 68.2 KB | | 933 KB | | 13.4 MB |
+| Avif | lossy | 32-bit | | 992 B | | 14.2 KB | | 210 KB |
+| Bmp | | 32-bit | | 256 KB | | 4.00 MB | | 64.0 MB |
+| Bmp | | 24-bit | 192 KB | 192 KB (1.00×) | 3.00 MB | 3.00 MB (1.00×) | 48.0 MB | 48.0 MB (1.00×) |
+| Cineon | | 24-bit | | 258 KB | | 4.00 MB | | 64.0 MB |
+| Cur | | 32-bit | | 72.4 KB | | | | |
+| Dds | | 32-bit | | 256 KB | | 4.00 MB | | 64.0 MB |
+| Dng | | 24-bit | | 98.5 KB | | 1.51 MB | | 24.1 MB |
+| Dpx | | 32-bit | | 200 KB | | 3.01 MB | | 48.0 MB |
+| Gif | | 32-bit | | 27.5 KB | | 232 KB | | 4.37 MB |
+| Heic | lossless | 32-bit | | 89.4 KB | | 1.36 MB | | 21.6 MB |
+| Heic | lossy | 32-bit | | 15.6 KB | | 246 KB | | 3.79 MB |
+| Ico | | 32-bit | | 72.4 KB | | | | |
+| Jpeg | lossless | 24-bit | | 97.3 KB | | 1.51 MB | | 24.2 MB |
+| Jpeg | lossy | 24-bit | 9.66 KB | 6.95 KB (0.72×) | 128 KB | 88.0 KB (0.69×) | 1.91 MB | 1.27 MB (0.66×) |
+| Jpeg2000 | lossless | 32-bit | | 41.5 KB | | 598 KB | | 8.37 MB |
+| Jpeg2000 | lossy | 32-bit | | 5.65 KB | | 84.6 KB | | 1.32 MB |
+| JpegXl | lossless | 32-bit | | 27.6 KB | | 428 KB | | 6.57 MB |
+| JpegXl | lossy | 32-bit | | 1.34 KB | | 10.6 KB | | 194 KB |
+| Ktx2 | | 32-bit | | 256 KB | | 4.00 MB | | 64.0 MB |
+| OpenExr | lossless | 128-bit float | | 339 KB | | 4.53 MB | | 66.4 MB |
+| OpenExr | lossy | 128-bit float | | 69.5 KB | | 983 KB | | 14.1 MB |
+| Png | | 32-bit | | 72.4 KB | | 0.98 MB | | 12.9 MB |
+| Png | | 24-bit | 68.9 KB | 70.0 KB (1.02×) | 972 KB | 925 KB (0.95×) | 12.5 MB | 11.7 MB (0.94×) |
+| Pnm | | 32-bit | | 256 KB | | 4.00 MB | | 64.0 MB |
+| Psd | | 32-bit | | 194 KB | | 3.01 MB | | 48.1 MB |
+| Qoi | | 32-bit | | 108 KB | | 1.56 MB | | 21.3 MB |
+| Radiance | | 128-bit float | | 199 KB | | 3.08 MB | | 49.3 MB |
+| Tga | | 32-bit | | 256 KB | | 4.00 MB | | 64.0 MB |
+| Tiff | lossless | 32-bit | | 166 KB | | 1.95 MB | | 25.6 MB |
+| Tiff | lossy | 32-bit | | 7.18 KB | | 88.3 KB | | 1.27 MB |
+| Tiff | lossless | 24-bit | 79.3 KB | 160 KB (2.02×) | 1.12 MB | 2.08 MB (1.86×) | 15.9 MB | 30.3 MB (1.91×) |
+| WebP | lossless | 32-bit | | 43.5 KB | | 604 KB | | 7.71 MB |
+| WebP | lossy | 32-bit | | 868 B | | 7.54 KB | | 87.1 KB |
+
+- *Pixels* is what the encoder is given. Against the library that is the first pixel format of its list: 32-bit BGRA
+  for most, 24-bit RGB for JPEG, DNG and Cineon, 128-bit float RGBA for OpenEXR and Radiance HDR. Against Windows
+  both encoders get 24-bit pixels, which gives BMP, PNG and TIFF a second row. The image is opaque, so the alpha
+  channel of the 32-bit rows holds nothing: a BMP is a third larger for it and a PNG 3 to 10 percent, and a TIFF
+  comes out between 4 percent larger and 16 percent smaller.
+- The encoders of Windows are those of the four formats the benchmarks
+  [compare with Windows](#against-the-codecs-of-windows), each with one way of writing. Every encoder writes with
+  its defaults: the JPEG of the codec is about 0.7 times the size of the one of Windows, its TIFF about twice, its
+  PNG within 6 percent, and a BMP is the same size.
+- The library and the codec write files of the same size, in every case.
+- The decode benchmarks read files the library writes from the same image in 32-bit RGBA, whatever pixels the
+  encoder prefers. They have the sizes of this table, with one exception: the lossless OpenEXR written from 8-bit
+  pixels is half as large as the one written from floats (163 KB, 2.27 MB and 33.2 MB).
 
 #### Managed memory
 
@@ -1210,61 +1242,78 @@ to the stream of the caller.
 
 Decoding:
 
-| Format | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
-|---|---:|---:|---:|---:|---:|---:|
-| Ani | 7.98 KB | 16.1 KB | | | | |
-| Avif | 15.1 KB | 26.9 KB | 3.02 MB | 29.2 KB | 169 MB | 119 MB |
-| Bmp | 4.88 KB | 14.8 KB | 4.89 KB | 14.8 KB | 52.0 MB | 14.6 KB |
-| Cineon | 4.29 KB | 13.9 KB | 4.42 KB | 13.6 KB | 84.0 MB | 15.5 KB |
-| Cur | 5.49 KB | 13.6 KB | | | | |
-| Dds | 3.68 KB | 12.0 KB | 3.68 KB | 11.9 KB | 52.0 MB | 116 MB |
-| Dng | 30.5 KB | 52.4 KB | 4.15 MB | 4.17 MB | 258 MB | 258 MB |
-| Dpx | 3.92 KB | 13.2 KB | 3.94 KB | 13.3 KB | 36.0 MB | 13.5 KB |
-| Gif | 5.43 KB | 14.7 KB | 5.45 KB | 15.1 KB | 116 MB | 52.0 MB |
-| Heic | 31.0 KB | 42.7 KB | 39.0 KB | 50.8 KB | 207 MB | 163 MB |
-| Ico | 5.49 KB | 13.6 KB | | | | |
-| Jpeg | 36.7 KB | 45.3 KB | 44.2 KB | 52.5 KB | 44.1 MB | 94.0 KB |
-| Jpeg2000 | 55.6 KB | 65.5 KB | 10.7 MB | 6.64 MB | 352 MB | 287 MB |
-| JpegXl | 10.5 KB | 19.3 KB | 16.3 MB | 12.3 MB | 331 MB | 271 MB |
-| Ktx2 | 4.84 KB | 16.0 KB | 4.84 KB | 16.0 KB | 52.0 MB | 52.0 MB |
-| OpenExr | 13.6 KB | 24.7 KB | 12.0 MB | 24.8 KB | 256 MB | 89.9 KB |
-| Png | 4.13 KB | 12.8 KB | 4.18 KB | 12.5 KB | 52.0 MB | 13.4 KB |
-| Pnm | 4.67 KB | 15.6 KB | 4.68 KB | 15.6 KB | 52.0 MB | 116 MB |
-| Psd | 4.84 KB | 13.5 KB | 4.86 KB | 13.2 KB | 84.0 MB | 36.0 MB |
-| Qoi | 3.73 KB | 12.5 KB | 3.78 KB | 12.3 KB | 52.0 MB | 13.8 KB |
-| Radiance | 7.25 KB | 19.5 KB | 4.01 MB | 19.9 KB | 244 MB | 20.5 KB |
-| Tga | 3.68 KB | 12.3 KB | 3.68 KB | 12.4 KB | 52.0 MB | 12.2 KB |
-| Tiff | 44.0 KB | 54.9 KB | 119 KB | 130 KB | 52.6 MB | 52.6 MB |
-| WebP | 7.24 KB | 15.8 KB | 7.69 KB | 16.0 KB | 116 MB | 72.0 MB |
+| Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Ani | | 7.98 KB | 16.1 KB | | | | |
+| Avif | lossless | 15.2 KB | 27.2 KB | 3.02 MB | 29.7 KB | 170 MB | 119 MB |
+| Avif | lossy | 19.8 KB | 31.9 KB | 3.02 MB | 32.7 KB | 96.7 MB | 48.7 MB |
+| Bmp | | 4.88 KB | 14.8 KB | 4.89 KB | 14.8 KB | 52.0 MB | 14.6 KB |
+| Cineon | | 4.29 KB | 13.9 KB | 4.42 KB | 13.6 KB | 84.0 MB | 15.5 KB |
+| Cur | | 5.49 KB | 13.6 KB | | | | |
+| Dds | | 3.68 KB | 12.0 KB | 3.68 KB | 11.9 KB | 52.0 MB | 116 MB |
+| Dng | | 30.5 KB | 52.4 KB | 4.15 MB | 4.17 MB | 258 MB | 258 MB |
+| Dpx | | 3.92 KB | 13.2 KB | 3.94 KB | 13.3 KB | 36.0 MB | 13.5 KB |
+| Gif | | 5.43 KB | 14.7 KB | 5.45 KB | 15.1 KB | 116 MB | 52.0 MB |
+| Heic | lossless | 31.0 KB | 43.1 KB | 6.55 MB | 3.56 MB | 207 MB | 163 MB |
+| Heic | lossy | 32.0 KB | 44.2 KB | 44.5 KB | 56.4 KB | 100 MB | 52.1 MB |
+| Ico | | 5.49 KB | 13.6 KB | | | | |
+| Jpeg | lossless | 10.5 KB | 19.2 KB | 10.7 KB | 19.0 KB | 36.0 MB | 26.2 KB |
+| Jpeg | lossy | 36.8 KB | 45.5 KB | 44.1 KB | 52.7 KB | 44.1 MB | 93.5 KB |
+| Jpeg2000 | lossless | 55.7 KB | 65.7 KB | 10.7 MB | 6.64 MB | 351 MB | 287 MB |
+| Jpeg2000 | lossy | 56.1 KB | 66.9 KB | 8.12 MB | 4.12 MB | 323 MB | 259 MB |
+| JpegXl | lossless | 10.5 KB | 19.4 KB | 16.2 MB | 12.3 MB | 331 MB | 271 MB |
+| JpegXl | lossy | 24.9 KB | 33.9 KB | 25.0 MB | 21.0 MB | 403 MB | 336 MB |
+| Ktx2 | | 4.84 KB | 16.0 KB | 4.84 KB | 16.0 KB | 52.0 MB | 52.0 MB |
+| OpenExr | lossless | 13.6 KB | 24.9 KB | 12.0 MB | 25.0 KB | 256 MB | 90.4 KB |
+| OpenExr | lossy | 50.1 KB | 61.5 KB | 16.1 MB | 90.4 KB | 274 MB | 17.5 MB |
+| Png | | 4.13 KB | 12.8 KB | 4.18 KB | 12.5 KB | 52.0 MB | 13.4 KB |
+| Pnm | | 4.67 KB | 15.6 KB | 4.68 KB | 15.6 KB | 52.0 MB | 116 MB |
+| Psd | | 4.84 KB | 13.5 KB | 4.86 KB | 13.2 KB | 84.0 MB | 36.0 MB |
+| Qoi | | 3.73 KB | 12.5 KB | 3.78 KB | 12.3 KB | 52.0 MB | 13.8 KB |
+| Radiance | | 7.25 KB | 19.5 KB | 4.01 MB | 19.9 KB | 244 MB | 20.5 KB |
+| Tga | | 3.68 KB | 12.3 KB | 3.68 KB | 12.4 KB | 52.0 MB | 12.2 KB |
+| Tiff | lossless | 43.7 KB | 54.3 KB | 118 KB | 129 KB | 52.6 MB | 52.6 MB |
+| Tiff | lossy | 24.7 KB | 41.6 KB | 24.2 KB | 41.0 KB | 36.0 MB | 36.0 MB |
+| WebP | lossless | 7.28 KB | 15.9 KB | 7.73 KB | 16.1 KB | 116 MB | 72.0 MB |
+| WebP | lossy | 8.47 KB | 17.1 KB | 9.11 KB | 17.7 KB | 36.0 MB | 16.1 MB |
 
 Encoding:
 
-| Format | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
-|---|---:|---:|---:|---:|---:|---:|
-| Ani | 273 KB | 215 KB | | | | |
-| Avif | 242 KB | 67.2 KB | 6.49 MB | 4.57 MB | 333 MB | 301 MB |
-| Bmp | 457 KB | 26.0 KB | 7.76 MB | 25.9 KB | 127 MB | 25.9 KB |
-| Cineon | 966 KB | 17.1 KB | 8.19 MB | 17.0 KB | 132 MB | 20.5 KB |
-| Cur | 270 KB | 210 KB | | | | |
-| Dds | 966 KB | 19.0 KB | 15.9 MB | 18.7 KB | 384 MB | 128 MB |
-| Dng | 333 KB | 53.1 KB | 6.40 MB | 474 KB | 55.2 MB | 7.04 MB |
-| Dpx | 462 KB | 24.6 KB | 8.14 MB | 24.3 KB | 140 MB | 25.8 KB |
-| Gif | 103 KB | 36.8 KB | 469 KB | 37.2 KB | 16.0 MB | 41.8 KB |
-| Heic | 213 KB | 36.3 KB | 11.5 MB | 7.54 MB | 440 MB | 376 MB |
-| Ico | 270 KB | 210 KB | | | | |
-| Jpeg | 86.7 KB | 80.4 KB | 262 KB | 84.3 KB | 44.0 MB | 40.1 MB |
-| Jpeg2000 | 143 KB | 117 KB | 2.12 MB | 169 KB | 116 MB | 84.3 MB |
-| JpegXl | 10.6 MB | 10.6 MB | 105 MB | 105 MB | 225 MB | 221 MB |
-| Ktx2 | 966 KB | 19.5 KB | 15.9 MB | 19.5 KB | 384 MB | 128 MB |
-| OpenExr | 1.13 MB | 41.7 KB | 9.73 MB | 61.9 KB | 165 MB | 17.2 MB |
-| Png | 200 KB | 25.7 KB | 1.95 MB | 28.2 KB | 32.0 MB | 35.6 KB |
-| Pnm | 453 KB | 19.0 KB | 7.76 MB | 19.0 KB | 127 MB | 18.9 KB |
-| Psd | 456 KB | 18.7 KB | 7.98 MB | 18.7 KB | 128 MB | 22.6 KB |
-| Qoi | 247 KB | 15.1 KB | 4.62 MB | 14.8 KB | 42.6 MB | 16.6 KB |
-| Radiance | 458 KB | 17.6 KB | 8.25 MB | 17.6 KB | 150 MB | 25.3 KB |
-| Tga | 451 KB | 15.7 KB | 7.76 MB | 15.4 KB | 127 MB | 15.5 KB |
-| Tiff | 258 KB | 23.6 KB | 5.83 MB | 50.6 KB | 76.9 MB | 386 KB |
-| WebP | 62.3 KB | 32.7 KB | 12.5 MB | 10.5 MB | 328 MB | 312 MB |
+| Format | Way | 256² library | 256² codec | 1024² library | 1024² codec | 4096² library | 4096² codec |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Ani | | 273 KB | 215 KB | | | | |
+| Avif | lossless | 242 KB | 68.9 KB | 6.49 MB | 4.57 MB | 333 MB | 301 MB |
+| Avif | lossy | 51.5 KB | 68.7 KB | 70.7 KB | 75.8 KB | 176 MB | 176 MB |
+| Bmp | | 457 KB | 26.0 KB | 7.76 MB | 25.9 KB | 127 MB | 25.9 KB |
+| Cineon | | 966 KB | 17.1 KB | 8.19 MB | 17.0 KB | 132 MB | 20.5 KB |
+| Cur | | 270 KB | 210 KB | | | | |
+| Dds | | 966 KB | 19.0 KB | 15.9 MB | 18.7 KB | 384 MB | 128 MB |
+| Dng | | 333 KB | 53.1 KB | 6.40 MB | 474 KB | 55.2 MB | 7.04 MB |
+| Dpx | | 462 KB | 24.6 KB | 8.14 MB | 24.3 KB | 140 MB | 25.8 KB |
+| Gif | | 103 KB | 36.8 KB | 469 KB | 37.2 KB | 16.0 MB | 41.8 KB |
+| Heic | lossless | 213 KB | 37.8 KB | 11.5 MB | 7.55 MB | 440 MB | 376 MB |
+| Heic | lossy | 37.7 KB | 38.5 KB | 4.47 MB | 4.05 MB | 291 MB | 283 MB |
+| Ico | | 270 KB | 210 KB | | | | |
+| Jpeg | lossless | 225 KB | 48.2 KB | 4.04 MB | 48.4 KB | 66.6 MB | 57.7 KB |
+| Jpeg | lossy | 86.6 KB | 81.6 KB | 262 KB | 85.4 KB | 44.0 MB | 40.1 MB |
+| Jpeg2000 | lossless | 143 KB | 118 KB | 2.09 MB | 170 KB | 116 MB | 84.3 MB |
+| Jpeg2000 | lossy | 106 KB | 118 KB | 343 KB | 168 KB | 70.7 MB | 66.8 MB |
+| JpegXl | lossless | 10.9 MB | 10.8 MB | 102 MB | 106 MB | 269 MB | 212 MB |
+| JpegXl | lossy | 434 KB | 448 KB | 18.2 MB | 18.4 MB | 140 MB | 140 MB |
+| Ktx2 | | 966 KB | 19.5 KB | 15.9 MB | 19.5 KB | 384 MB | 128 MB |
+| OpenExr | lossless | 1.13 MB | 43.4 KB | 9.73 MB | 63.2 KB | 170 MB | 22.2 MB |
+| OpenExr | lossy | 18.7 MB | 18.6 MB | 44.8 MB | 42.2 MB | 167 MB | 132 MB |
+| Png | | 200 KB | 25.7 KB | 1.95 MB | 28.2 KB | 32.0 MB | 35.6 KB |
+| Pnm | | 453 KB | 19.0 KB | 7.76 MB | 19.0 KB | 127 MB | 18.9 KB |
+| Psd | | 456 KB | 18.7 KB | 7.98 MB | 18.7 KB | 128 MB | 22.6 KB |
+| Qoi | | 247 KB | 15.1 KB | 4.62 MB | 14.8 KB | 42.6 MB | 16.6 KB |
+| Radiance | | 458 KB | 17.6 KB | 8.25 MB | 17.6 KB | 150 MB | 25.3 KB |
+| Tga | | 451 KB | 15.7 KB | 7.76 MB | 15.4 KB | 127 MB | 15.5 KB |
+| Tiff | lossless | 258 KB | 24.7 KB | 5.82 MB | 53.1 KB | 76.9 MB | 387 KB |
+| Tiff | lossy | 75.1 KB | 83.8 KB | 264 KB | 87.9 KB | 44.0 MB | 40.1 MB |
+| WebP | lossless | 62.3 KB | 33.9 KB | 14.4 MB | 12.4 MB | 328 MB | 312 MB |
+| WebP | lossy | 21.8 KB | 36.1 KB | 90.8 KB | 98.3 KB | 155 MB | 155 MB |
+
 ## Memory and limits
 
 - A frame is decoded when its pixels are first asked for, not when the file is opened: opening a file only reads its

@@ -9,7 +9,8 @@ namespace WicCodecsSharp.Benchmarks;
 
 /// <summary>
 /// Decoding one image of every format at three sizes: the WIC decoder of this project, driven through COM as an
-/// application does, against the imaging library called directly. The difference is the cost of the COM layer.
+/// application does, against the imaging library called directly. The difference is the cost of the COM layer. A
+/// format that can be written both ways is decoded from a lossless and from a lossy file.
 /// </summary>
 [MemoryDiagnoser]
 public unsafe class DecodeBenchmarks
@@ -22,18 +23,21 @@ public unsafe class DecodeBenchmarks
     private FormatDescriptor _format = null!;
     private PixelFormat _pixelFormat;
 
-    /// <summary>Gets or sets the format and the size of the image.</summary>
-    [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.All))]
+    /// <summary>Gets or sets the format, the size of the image and, where the format has two, the way the file was written.</summary>
+    [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.Ways))]
     public BenchmarkCase Case { get; set; } = null!;
 
     [GlobalSetup]
     public void Setup()
     {
         _format = Case.Format;
+
+        // Every decode benchmark reads a file the library wrote from the same 8-bit sample, whatever pixels the
+        // encoder of the format prefers: the file of an encode benchmark can be another one (OpenEXR is given floats there)
         using (var sample = WicDriver.CreateSample(Case.Size))
         using (var encoded = new MemoryStream())
         {
-            sample.Save(encoded, _format.EncoderFactory(new OptionValues()));
+            sample.Save(encoded, _format.EncoderFactory(new OptionValues(Case.Options)));
             _file = encoded.ToArray();
         }
 
@@ -54,6 +58,8 @@ public unsafe class DecodeBenchmarks
         _position?.Dispose();
         Marshal.Release(_stream);
         NativeMemory.Free(_buffer);
+        FileSizes.Record(typeof(DecodeBenchmarks), nameof(Library), _file.Length, Case);
+        FileSizes.Record(typeof(DecodeBenchmarks), nameof(Codec), _file.Length, Case);
     }
 
     /// <summary>The imaging library, decoding into its own managed memory.</summary>

@@ -92,6 +92,8 @@ $settings = [ordered]@{
     WICCODECSSHARP_THREADS       = $null
     WICCODECSSHARP_BENCH_FORMATS = $null
     WICCODECSSHARP_BENCH_SIZES   = $Sizes
+    # One case per format, with the options an application gets when it sets none
+    WICCODECSSHARP_BENCH_WAYS    = 'Default'
     DOTNET_TieredPGO             = '1'
     DOTNET_TC_QuickJitForLoops   = '1'
     DOTNET_TC_CallCountThreshold = '10000'

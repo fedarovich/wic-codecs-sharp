@@ -248,7 +248,8 @@ internal static unsafe class WicDriver
             var frame = ComRuntime.Attach<IWICBitmapFrameEncode>(framePointer);
             try
             {
-                if (format is not null && options is not null)
+                // Nothing is done to the bag for a case without options: it is the encode of an application that sets none
+                if (format is not null && options is { Count: > 0 })
                 {
                     SetOptions(format, bag, options);
                 }

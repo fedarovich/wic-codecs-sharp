@@ -9,25 +9,29 @@ namespace WicCodecsSharp.Benchmarks;
 
 /// <summary>
 /// Encoding one image of every format at three sizes, with the default options: the WIC encoder of this project, driven
-/// through COM as an application does, against the imaging library called directly.
+/// through COM as an application does, against the imaging library called directly. A format that can be written both
+/// ways is encoded once lossless and once lossy; the codec gets that option through the property bag of the frame, as
+/// from an application. The column "File" of the summary shows the size of the file.
 /// </summary>
 [MemoryDiagnoser]
 public unsafe class EncodeBenchmarks
 {
     private FormatDescriptor _format = null!;
+    private Dictionary<string, object> _options = null!;
     private NativeFramePixels? _pixels;
     private Guid _pixelFormat;
     private long _librarySize;
     private long _codecSize;
 
-    /// <summary>Gets or sets the format and the size of the image.</summary>
-    [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.All))]
+    /// <summary>Gets or sets the format, the size of the image and, where the format has two, the way of writing.</summary>
+    [ParamsSource(typeof(BenchmarkCase), nameof(BenchmarkCase.Ways))]
     public BenchmarkCase Case { get; set; } = null!;
 
     [GlobalSetup]
     public void Setup()
     {
         _format = Case.Format;
+        _options = Case.Options;
         _pixels = Samples.CreatePixels(_format.EncoderPixelFormats[0], Case.Size);
         _pixelFormat = PixelFormatMap.ToWic(_pixels.Format);
     }
@@ -46,15 +50,18 @@ public unsafe class EncodeBenchmarks
     public long Library()
     {
         using var stream = new MemoryStream();
-        _pixels!.Image.Save(stream, _format.EncoderFactory(new OptionValues()));
+        _pixels!.Image.Save(stream, _format.EncoderFactory(new OptionValues(_options)));
         return _librarySize = stream.Length;
     }
 
-    /// <summary>The WIC encoder of this project: create, Initialize, CreateNewFrame, WritePixels, Commit, release.</summary>
+    /// <summary>
+    /// The WIC encoder of this project: create, Initialize, CreateNewFrame, set the option if the case has one,
+    /// WritePixels, Commit, release.
+    /// </summary>
     /// <returns>The size of the file.</returns>
     [Benchmark]
     public long Codec() =>
-        _codecSize = WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride);
+        _codecSize = WicDriver.Encode(WicDriver.CreateCodec(_format.EncoderClsid, WicGuids.IID_IWICBitmapEncoder), Case.Size, Case.Size, _pixelFormat, _pixels!.Data, _pixels.Stride, _format, _options);
 }
 
 /// <summary>

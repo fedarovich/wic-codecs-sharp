@@ -6,15 +6,15 @@ using BenchmarkDotNet.Reports;
 namespace WicCodecsSharp.Benchmarks;
 
 /// <summary>
-/// The sizes of the files the encode benchmarks wrote. A benchmark stores the size of its file when it is done, and the
-/// column <see cref="FileSizeColumn"/> shows it next to the time: the benchmarks run in this process, so the summary can
-/// read what they stored.
+/// The sizes of the files the encode benchmarks wrote and the decode benchmarks of every format read. A benchmark
+/// stores the size of its file when it is done, and the column <see cref="FileSizeColumn"/> shows it next to the time:
+/// the benchmarks run in this process, so the summary can read what they stored.
 /// </summary>
 internal static class FileSizes
 {
     private static readonly ConcurrentDictionary<(string Type, string Method, string Parameters), long> s_sizes = new();
 
-    /// <summary>Stores the size of the file a benchmark wrote.</summary>
+    /// <summary>Stores the size of the file a benchmark wrote or read.</summary>
     /// <param name="benchmark">The benchmark class. BenchmarkDotNet runs a subclass it generates, so the class names itself.</param>
     /// <param name="method">The name of the benchmark method.</param>
     /// <param name="size">The size in bytes; nothing is stored for 0, the size of a method that did not run.</param>
@@ -56,7 +56,7 @@ internal static class FileSizes
     private static string Join(IEnumerable<object?> parameters) => string.Join('|', parameters.Select(p => Convert.ToString(p, CultureInfo.InvariantCulture)));
 }
 
-/// <summary>The column "File": the size of the file an encode benchmark wrote.</summary>
+/// <summary>The column "File": the size of the file an encode benchmark wrote or a decode benchmark read.</summary>
 internal sealed class FileSizeColumn : IColumn
 {
     /// <inheritdoc />
@@ -81,7 +81,7 @@ internal sealed class FileSizeColumn : IColumn
     public UnitType UnitType => UnitType.Dimensionless;
 
     /// <inheritdoc />
-    public string Legend => "Size of the encoded file (1 KB = 1024 B)";
+    public string Legend => "Size of the file written or read (1 KB = 1024 B)";
 
     /// <inheritdoc />
     public string GetValue(Summary summary, BenchmarkDotNet.Running.BenchmarkCase benchmarkCase) =>
